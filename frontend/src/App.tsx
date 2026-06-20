@@ -1,808 +1,682 @@
-import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { api } from './lib/api';
-import type { Toast, ClarificationResult, RoadmapResult, ExplainResult, SystemHealth } from './lib/types';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { 
+  Activity, Bot, MessageSquare, Settings, Play, Plus, Trash2, 
+  Copy, Download, Upload, Moon, Sun, Globe, 
+  ChevronDown, ChevronRight, Layers, Database, Network, 
+  Zap, Shield, Clock, CheckCircle, XCircle,
+  Send, Mic, FileText, Code, Terminal, GitBranch,
+  Users, Key, RefreshCw, ExternalLink, Eye, Maximize2,
+  Volume2, VolumeX, Wifi, WifiOff, Cpu, HardDrive, MemoryStick,
+  Search, Bell, Menu
+} from 'lucide-react';
 
-// Types for saved views and notifications
-interface SavedView { id: string; name: string; activePanel: string; collapsedPanels: string[]; }
-interface Notification { id: string; type: Toast['type']; message: string; time: Date; read: boolean; }
+// Types
+type ToastType = 'success' | 'error' | 'warning' | 'info';
+type LogLevel = 'info' | 'warning' | 'error' | 'success';
+type AgentStatus = 'idle' | 'running' | 'completed' | 'failed';
+type AgentType = 'planner' | 'coder' | 'reviewer' | 'tester' | 'orchestrator';
 
-const DEFAULT_VIEWS: SavedView[] = [
-  { id: 'default', name: 'Default', activePanel: 'goal', collapsedPanels: [] },
-  { id: 'monitor', name: 'Monitor', activePanel: 'workflow', collapsedPanels: [] },
-  { id: 'debug', name: 'Debug', activePanel: 'logs', collapsedPanels: [] }
-];
+interface Agent {
+  id: string;
+  name: string;
+  type: AgentType;
+  status: AgentStatus;
+  model: string;
+  tasks: number;
+  progress?: number;
+  createdAt: Date;
+}
 
-function App() {
+interface LogEntry {
+  id: string;
+  timestamp: Date;
+  level: LogLevel;
+  message: string;
+  agentId?: string;
+}
+
+interface Workflow {
+  id: string;
+  name: string;
+  goal: string;
+  status: 'draft' | 'running' | 'completed' | 'failed';
+  agents: string[];
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+interface Message {
+  id: string;
+  role: 'user' | 'assistant' | 'system' | 'agent';
+  content: string;
+  agentId?: string;
+  timestamp: Date;
+}
+
+interface Notification {
+  id: string;
+  type: ToastType;
+  title: string;
+  message: string;
+  timestamp: Date;
+  read: boolean;
+}
+
+interface SystemMetrics {
+  cpu: number;
+  memory: number;
+  disk: number;
+  network: number;
+  uptime: number;
+}
+
+// Main Dashboard Component
+export default function Dashboard() {
   // Theme
-  const [theme, setTheme] = useState<'dark' | 'light'>(() => localStorage.getItem('theme') as 'dark' | 'light' || 'dark');
-  
-  // Auth
-  const [apiKey, setApiKey] = useState<string>(() => localStorage.getItem('api_key') || '');
-  const [showApiKeyModal, setShowApiKeyModal] = useState(false);
-  
-  // Core state
-  const [workflowId, setWorkflowId] = useState<string>('');
-  const [goal, setGoal] = useState('');
-  const [mode, setMode] = useState('balanced');
-  const [isExecuting, setIsExecuting] = useState(false);
-  
-  // Data
-  const [health, setHealth] = useState<SystemHealth | null>(null);
-  const [clarification, setClarification] = useState<ClarificationResult | null>(null);
-  const [roadmap, setRoadmap] = useState<RoadmapResult | null>(null);
-  const [explain, setExplain] = useState<ExplainResult | null>(null);
-  
-  // UI State
-  const [activePanel, setActivePanel] = useState('goal');
-  const [collapsedPanels, setCollapsedPanels] = useState<Set<string>>(new Set());
-  const [showShortcuts, setShowShortcuts] = useState(false);
-  
-  // Live Update
-  const [autoUpdate, setAutoUpdate] = useState(true);
-  const [lastUpdate, setLastUpdate] = useState<Date | null>(null);
-  const [isConnected, setIsConnected] = useState(true);
-  
-  // Notifications
+  const [theme, setTheme] = useState<'dark' | 'light'>('dark');
+
+  // Language
+  const [language, setLanguage] = useState<'en' | 'ar'>('ar');
+  const isRTL = language === 'ar';
+
+  // Core State
+  const [agents, setAgents] = useState<Agent[]>([]);
+  const [workflows, setWorkflows] = useState<Workflow[]>([]);
+  const [messages, setMessages] = useState<Message[]>([]);
   const [notifications, setNotifications] = useState<Notification[]>([]);
+  const [systemMetrics, setSystemMetrics] = useState<SystemMetrics>({ cpu: 0, memory: 0, disk: 0, network: 0, uptime: 0 });
+  const [activityLog, setActivityLog] = useState<LogEntry[]>([]);
+
+  // UI State
+  const [activeView, setActiveView] = useState<'workflow' | 'agents' | 'chat' | 'knowledge' | 'monitor'>('workflow');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
+  const [selectedAgent, setSelectedAgent] = useState<string | null>(null);
+  const [showSettings, setShowSettings] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
-  
-  // Saved Views
-  const [savedViews, setSavedViews] = useState<SavedView[]>(() => {
-    const saved = localStorage.getItem('saved_views');
-    return saved ? JSON.parse(saved) : DEFAULT_VIEWS;
-  });
-  
-  // Breadcrumb
-  const [breadcrumbs, setBreadcrumbs] = useState([{ id: 'home', label: 'Home' }]);
-  
-  // Undo
-  const [lastAction, setLastAction] = useState<{ type: string; data: any } | null>(null);
-  
-  // Fullscreen
   const [isFullscreen, setIsFullscreen] = useState(false);
-  
-  // Activities
-  const [activities, setActivities] = useState<{ time: string; event: string; type: string }[]>([]);
-  
-  // Toasts
-  const [toasts, setToasts] = useState<Toast[]>([]);
-  
-  // Refs for scroll preservation
-  const logsEndRef = useRef<HTMLDivElement>(null);
-  const panelRefs = useRef<{ [key: string]: HTMLDivElement | null }>({});
+  const [isMuted, setIsMuted] = useState(false);
 
-  // Theme effect
+  // Chat State
+  const [inputMessage, setInputMessage] = useState('');
+  const [isStreaming, setIsStreaming] = useState(false);
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+
+  // Workflow State
+  const [workflowGoal, setWorkflowGoal] = useState('');
+  const [executionMode, setExecutionMode] = useState<'balanced' | 'fast' | 'thorough'>('balanced');
+
+  // Initialize Theme
   useEffect(() => {
+    const savedTheme = localStorage.getItem('theme') as 'dark' | 'light' | null;
+    if (savedTheme) setTheme(savedTheme);
+  }, []);
+
+  // Apply Theme
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
     document.documentElement.classList.toggle('light', theme === 'light');
+    document.documentElement.dir = isRTL ? 'rtl' : 'ltr';
+    document.documentElement.lang = language;
     localStorage.setItem('theme', theme);
-  }, [theme]);
+  }, [theme, isRTL, language]);
 
-  // Save views effect
+  // Simulate System Metrics
   useEffect(() => {
-    localStorage.setItem('saved_views', JSON.stringify(savedViews));
-  }, [savedViews]);
-
-  // Toast helper
-  const addToast = useCallback((type: Toast['type'], message: string) => {
-    const id = Date.now().toString();
-    setToasts(prev => [...prev, { id, type, message }]);
-    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== id)), 5000);
-    
-    // Add to notifications
-    setNotifications(prev => [{
-      id, type, message, time: new Date(), read: false
-    }, ...prev.slice(0, 49)]);
-  }, []);
-
-  // Activity log
-  const logActivity = useCallback((event: string, type: string = 'info') => {
-    setActivities(prev => {
-      const newActivities = [{ time: new Date().toLocaleTimeString(), event, type }, ...prev.slice(0, 99)];
-      return newActivities;
-    });
-  }, []);
-
-  // Unread count
-  const unreadCount = useMemo(() => notifications.filter(n => !n.read).length, [notifications]);
-
-  // Toggle panel collapse
-  const togglePanel = useCallback((panel: string) => {
-    setCollapsedPanels(prev => {
-      const next = new Set(prev);
-      if (next.has(panel)) next.delete(panel);
-      else next.add(panel);
-      return next;
-    });
-  }, []);
-
-  // Save current view
-  const saveCurrentView = useCallback((name: string) => {
-    const newView: SavedView = {
-      id: 'view-' + Date.now(),
-      name,
-      activePanel,
-      collapsedPanels: Array.from(collapsedPanels)
-    };
-    setSavedViews(prev => [...prev, newView]);
-    addToast('success', `View "${name}" saved`);
-  }, [activePanel, collapsedPanels, addToast]);
-
-  // Load view
-  const loadView = useCallback((view: SavedView) => {
-    setActivePanel(view.activePanel);
-    setCollapsedPanels(new Set(view.collapsedPanels));
-    setBreadcrumbs([{ id: 'home', label: 'Home' }, { id: view.id, label: view.name }]);
-    addToast('info', `Loaded view: ${view.name}`);
-  }, [addToast]);
-
-  // Delete view
-  const deleteView = useCallback((viewId: string) => {
-    setSavedViews(prev => prev.filter(v => v.id !== viewId));
-    addToast('info', 'View deleted');
-  }, [addToast]);
-
-  // Actions
-  const handleClarify = async () => {
-    if (!goal) return;
-    try {
-      const result = await api.meta.clarify(goal, mode);
-      setClarification(result);
-      setActivePanel('clarification');
-      setLastAction({ type: 'clarify', data: result });
-      logActivity(`Clarified: ${result.ambiguities?.length || 0} ambiguities found`, 'info');
-      addToast('info', result.needs_clarification ? 'Questions generated' : 'Goal is clear');
-    } catch (e: any) { addToast('error', e.message); }
-  };
-
-  const handleRoadmap = async () => {
-    if (!goal) return;
-    try {
-      const result = await api.meta.roadmap(goal);
-      setRoadmap(result);
-      setActivePanel('roadmap');
-      setLastAction({ type: 'roadmap', data: result });
-      logActivity('Roadmap generated', 'success');
-      addToast('success', 'Roadmap ready');
-    } catch (e: any) { addToast('error', e.message); }
-  };
-
-  const handleExecute = async () => {
-    if (!goal) return;
-    setIsExecuting(true);
-    logActivity('Execution started', 'info');
-    addToast('info', 'Workflow executing...');
-    try {
-      const result = await api.meta.execute(goal, mode);
-      const newId = result.workflow_id || result.id || 'workflow-' + Date.now();
-      setWorkflowId(newId);
-      setLastAction({ type: 'execute', data: { workflowId: newId } });
-      logActivity('Execution completed', 'success');
-      addToast('success', 'Workflow completed');
-    } catch (e: any) { addToast('error', e.message); }
-    finally { setIsExecuting(false); }
-  };
-
-  const handleExplain = async () => {
-    if (!workflowId) { addToast('warning', 'No workflow to explain'); return; }
-    try {
-      const result = await api.meta.explain(workflowId);
-      setExplain(result);
-      setActivePanel('explain');
-      logActivity('Explanation generated', 'info');
-      addToast('info', 'Explanation ready');
-    } catch (e: any) { addToast('error', e.message); }
-  };
-
-  // Undo
-  const handleUndo = useCallback(() => {
-    if (!lastAction) { addToast('warning', 'Nothing to undo'); return; }
-    const { type } = lastAction;
-    if (type === 'clarify') setClarification(null);
-    else if (type === 'roadmap') setRoadmap(null);
-    else if (type === 'execute') { setWorkflowId(''); setExplain(null); }
-    setLastAction(null);
-    addToast('info', `Undid: ${type}`);
-    logActivity(`Undone: ${type}`, 'warning');
-  }, [lastAction, addToast, logActivity]);
-
-  // Export
-  const handleExport = useCallback((format: 'json' | 'markdown') => {
-    const data = { workflowId, goal, explanation: explain, roadmap };
-    if (format === 'json') {
-      const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `workflow-${workflowId || 'export'}.json`; a.click();
-      URL.revokeObjectURL(url);
-    } else if (explain) {
-      const md = `# Workflow Report\n\n## Goal\n${explain.goal}\n\n## Summary\n${explain.final_summary}\n\n## Decisions\n${explain.decisions?.map((d: any) => `- **${d.step}**: ${d.decision} (${d.reason})`).join('\n') || 'None'}\n`;
-      const blob = new Blob([md], { type: 'text/markdown' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url; a.download = `workflow-${workflowId || 'report'}.md`; a.click();
-      URL.revokeObjectURL(url);
-    }
-    addToast('success', `Exported as ${format}`);
-  }, [workflowId, goal, explain, roadmap, addToast]);
-
-  // Fullscreen
-  const toggleFullscreen = useCallback(() => {
-    if (!document.fullscreenElement) {
-      document.documentElement.requestFullscreen();
-      setIsFullscreen(true);
-    } else {
-      document.exitFullscreen();
-      setIsFullscreen(false);
-    }
-  }, []);
-
-  // Live Update - Polling
-  useEffect(() => {
-    if (!autoUpdate) return;
-    
-    const pollInterval = isExecuting ? 2000 : 5000;
-    
-    const doPoll = async () => {
-      try {
-        const healthData = await api.health();
-        setHealth(healthData);
-        setIsConnected(true);
-        setLastUpdate(new Date());
-      } catch {
-        setIsConnected(false);
-      }
-    };
-    
-    doPoll();
-    const interval = setInterval(doPoll, pollInterval);
+    const interval = setInterval(() => {
+      setSystemMetrics({
+        cpu: Math.random() * 100,
+        memory: 40 + Math.random() * 30,
+        disk: 60 + Math.random() * 20,
+        network: Math.random() * 100,
+        uptime: Date.now() / 1000
+      });
+    }, 2000);
     return () => clearInterval(interval);
-  }, [autoUpdate, isExecuting]);
+  }, []);
 
-  // Keyboard shortcuts
+  // Auto-scroll messages
   useEffect(() => {
-    const isDesktop = window.innerWidth >= 1024;
-    if (!isDesktop) return;
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages]);
 
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === 'Enter') { e.preventDefault(); handleExecute(); }
-      if (e.ctrlKey && e.shiftKey && e.key === 'C') { e.preventDefault(); handleClarify(); }
-      if (e.ctrlKey && e.shiftKey && e.key === 'R') { e.preventDefault(); handleRoadmap(); }
-      if (e.ctrlKey && e.shiftKey && e.key === 'E') { e.preventDefault(); handleExplain(); }
-      if (e.ctrlKey && e.shiftKey && e.key === 'T') { e.preventDefault(); setTheme(t => t === 'dark' ? 'light' : 'dark'); }
-      if (e.ctrlKey && e.key === 'k') { e.preventDefault(); setShowShortcuts(true); }
-      if (e.ctrlKey && e.key === 'z') { e.preventDefault(); handleUndo(); }
-      if (e.key === 'F11') { e.preventDefault(); toggleFullscreen(); }
-      if (e.key === 'Escape') { setShowShortcuts(false); setShowApiKeyModal(false); setShowNotifications(false); }
+  // Initialize Demo Data
+  useEffect(() => {
+    setAgents([
+      { id: '1', name: 'المخطط الرئيسي', type: 'orchestrator', status: 'idle', model: 'Claude-3.5', tasks: 0, createdAt: new Date() },
+      { id: '2', name: 'مطور الويب', type: 'coder', status: 'idle', model: 'GPT-4', tasks: 0, createdAt: new Date() },
+      { id: '3', name: 'مراجع الكود', type: 'reviewer', status: 'idle', model: 'Claude-3.5', tasks: 0, createdAt: new Date() },
+      { id: '4', name: 'مختبر الجودة', type: 'tester', status: 'idle', model: 'GPT-4', tasks: 0, createdAt: new Date() },
+    ]);
+  }, []);
+
+  // Add Notification
+  const addNotification = useCallback((type: ToastType, title: string, message: string) => {
+    const id = Date.now().toString();
+    setNotifications(prev => [{ id, type, title, message, timestamp: new Date(), read: false }, ...prev.slice(0, 49)]);
+  }, []);
+
+  // Log Activity
+  const logActivity = useCallback((level: LogLevel, message: string, agentId?: string) => {
+    const entry: LogEntry = { id: Date.now().toString(), timestamp: new Date(), level, message, agentId };
+    setActivityLog(prev => [entry, ...prev.slice(0, 499)]);
+  }, []);
+
+  // Execute Workflow
+  const executeWorkflow = useCallback(async () => {
+    if (!workflowGoal.trim()) return;
+    
+    logActivity('info', `بدء تنفيذ الهدف: ${workflowGoal.slice(0, 50)}...`);
+    addNotification('info', 'جاري التنفيذ', 'تم بدء سير العمل');
+    
+    const newWorkflow: Workflow = {
+      id: Date.now().toString(),
+      name: workflowGoal.slice(0, 30),
+      goal: workflowGoal,
+      status: 'running',
+      agents: agents.map(a => a.id),
+      createdAt: new Date(),
+      updatedAt: new Date()
     };
+    setWorkflows(prev => [...prev, newWorkflow]);
 
-    window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [goal, workflowId, mode, handleUndo, toggleFullscreen]);
+    // Simulate agent activity
+    for (const agent of agents) {
+      setTimeout(() => {
+        setAgents(prev => prev.map(a => a.id === agent.id ? { ...a, status: 'running', tasks: a.tasks + 1, progress: 0 } : a));
+        logActivity('info', `الوكيل ${agent.name} بدأ العمل`, agent.id);
+        
+        const progressInterval = setInterval(() => {
+          setAgents(prev => {
+            const current = prev.find(a => a.id === agent.id);
+            if (current && current.progress !== undefined && current.progress < 100) {
+              const newProgress = current.progress + Math.random() * 20;
+              if (newProgress >= 100) {
+                clearInterval(progressInterval);
+                return prev.map(a => a.id === agent.id ? { ...a, status: 'completed', progress: 100 } : a);
+              }
+              return prev.map(a => a.id === agent.id ? { ...a, progress: newProgress } : a);
+            }
+            return prev;
+          });
+        }, 1000);
+      }, agents.indexOf(agent) * 2000);
+    }
 
-  const unreadNotifications = notifications.filter(n => !n.read);
-  const readAll = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    // Complete workflow after all agents
+    setTimeout(() => {
+      setWorkflows(prev => prev.map(w => w.id === newWorkflow.id ? { ...w, status: 'completed', updatedAt: new Date() } : w));
+      setAgents(prev => prev.map(a => ({ ...a, status: 'idle', progress: undefined })));
+      addNotification('success', 'اكتمل', 'تم إكمال سير العمل بنجاح');
+      logActivity('success', 'اكتمل سير العمل');
+    }, 10000);
+  }, [workflowGoal, agents, logActivity, addNotification]);
+
+  // Send Message
+  const sendMessage = useCallback(async () => {
+    if (!inputMessage.trim() || isStreaming) return;
+    
+    const userMsg: Message = {
+      id: Date.now().toString(),
+      role: 'user',
+      content: inputMessage,
+      timestamp: new Date()
+    };
+    setMessages(prev => [...prev, userMsg]);
+    setInputMessage('');
+    setIsStreaming(true);
+    logActivity('info', 'رسالة مرسلة');
+
+    const assistantMsg: Message = {
+      id: (Date.now() + 1).toString(),
+      role: 'assistant',
+      content: '',
+      timestamp: new Date(),
+      agentId: agents[0]?.id
+    };
+    setMessages(prev => [...prev, assistantMsg]);
+
+    const response = "مرحباً! أنا مساعدك الذكي. كيف يمكنني مساعدتك اليوم؟";
+    
+    for (let i = 0; i < response.length; i++) {
+      await new Promise(resolve => setTimeout(resolve, 30));
+      setMessages(prev => prev.map(m => m.id === assistantMsg.id ? { ...m, content: response.slice(0, i + 1) } : m));
+    }
+    
+    setIsStreaming(false);
+    logActivity('success', 'تم استلام الرد');
+  }, [inputMessage, isStreaming, agents, logActivity]);
+
+  // Get Status Icon
+  const getStatusIcon = (status: AgentStatus) => {
+    switch (status) {
+      case 'running': return <div className="w-3 h-3 bg-emerald-500 rounded-full animate-pulse" />;
+      case 'completed': return <CheckCircle className="w-4 h-4 text-emerald-500" />;
+      case 'failed': return <XCircle className="w-4 h-4 text-red-500" />;
+      default: return <div className="w-3 h-3 bg-slate-500 rounded-full" />;
+    }
   };
+
+  // Get Agent Type Icon
+  const getAgentTypeIcon = (type: AgentType) => {
+    switch (type) {
+      case 'orchestrator': return <Network className="w-4 h-4" />;
+      case 'planner': return <Layers className="w-4 h-4" />;
+      case 'coder': return <Code className="w-4 h-4" />;
+      case 'reviewer': return <Eye className="w-4 h-4" />;
+      case 'tester': return <Zap className="w-4 h-4" />;
+      default: return <Bot className="w-4 h-4" />;
+    }
+  };
+
+  const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-slate-100 dark transition-colors duration-300">
-      {/* Top Command Bar */}
-      <header className="h-14 bg-slate-800/95 backdrop-blur border-b border-slate-700/50 flex items-center justify-between px-4 sticky top-0 z-50">
-        <div className="flex items-center gap-4">
-          {/* Breadcrumbs */}
-          <nav className="hidden md:flex items-center text-xs text-slate-400">
-            {breadcrumbs.map((crumb, i) => (
-              <span key={crumb.id} className="flex items-center">
-                {i > 0 && <span className="mx-2">/</span>}
-                <span className={i === breadcrumbs.length - 1 ? 'text-white font-medium' : 'hover:text-white cursor-pointer'} onClick={() => i < breadcrumbs.length - 1 && loadView(savedViews.find(v => v.id === crumb.id) || DEFAULT_VIEWS[0])}>
-                  {crumb.label}
-                </span>
-              </span>
-            ))}
-          </nav>
-        </div>
-        
-        <div className="flex items-center gap-3">
-          {/* Live Status */}
-          <div className="hidden sm:flex items-center gap-2 text-xs">
-            <span className={`w-2 h-2 rounded-full ${isConnected ? 'bg-emerald-500 animate-pulse' : 'bg-red-500'}`}></span>
-            <span className="text-slate-400">{isConnected ? 'Live' : 'Offline'}</span>
-            {lastUpdate && <span className="text-slate-500">{Math.round((Date.now() - lastUpdate.getTime()) / 1000)}s ago</span>}
-          </div>
-          
-          {/* Auto-update toggle */}
-          <button onClick={() => setAutoUpdate(a => !a)} className={`p-1.5 rounded text-xs ${autoUpdate ? 'bg-emerald-600 text-white' : 'bg-slate-700 text-slate-400'}`} title="Toggle auto-update">
-            🔄
-          </button>
-          
-          {/* Notifications */}
-          <div className="relative">
-            <button onClick={() => setShowNotifications(n => !n)} className="p-2 hover:bg-slate-700 rounded relative">
-              🔔
-              {unreadCount > 0 && <span className="absolute -top-1 -right-1 w-4 h-4 bg-red-500 rounded-full text-xs flex items-center justify-center">{unreadCount}</span>}
-            </button>
-            
-            {showNotifications && (
-              <div className="absolute right-0 top-10 w-80 bg-slate-800 border border-slate-700 rounded-lg shadow-xl max-h-96 overflow-auto">
-                <div className="flex justify-between items-center p-3 border-b border-slate-700">
-                  <span className="font-medium text-sm">Notifications</span>
-                  {unreadNotifications.length > 0 && <button onClick={readAll} className="text-xs text-indigo-400 hover:text-indigo-300">Mark all read</button>}
-                </div>
-                {notifications.length === 0 ? (
-                  <p className="p-4 text-center text-slate-400 text-sm">No notifications</p>
-                ) : (
-                  notifications.map(n => (
-                    <div key={n.id} className={`p-3 border-b border-slate-700/50 text-sm ${n.read ? 'opacity-60' : ''}`}>
-                      <div className="flex items-start gap-2">
-                        <span className={`w-2 h-2 mt-1.5 rounded-full flex-shrink-0 ${
-                          n.type === 'success' ? 'bg-emerald-500' : n.type === 'error' ? 'bg-red-500' : n.type === 'warning' ? 'bg-amber-500' : 'bg-blue-500'
-                        }`}></span>
-                        <div>
-                          <p className="text-slate-200">{n.message}</p>
-                          <p className="text-xs text-slate-500 mt-1">{n.time.toLocaleTimeString()}</p>
-                        </div>
-                      </div>
-                    </div>
-                  ))
-                )}
+    <div className={`min-h-screen ${theme === 'dark' ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'} transition-colors duration-300`}>
+      {/* Top Bar */}
+      <header className={`h-16 ${theme === 'dark' ? 'bg-slate-900/95 border-slate-800' : 'bg-white border-slate-200'} border-b backdrop-blur-xl sticky top-0 z-50`}>
+        <div className="h-full flex items-center justify-between px-4">
+          {/* Logo & Title */}
+          <div className="flex items-center gap-4">
+            <div className="flex items-center gap-2">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-indigo-500 to-purple-600 flex items-center justify-center">
+                <Bot className="w-6 h-6 text-white" />
               </div>
-            )}
-          </div>
-          
-          {/* Views dropdown */}
-          <select onChange={e => { const view = savedViews.find(v => v.id === e.target.value); if (view) loadView(view); }}
-            className="bg-slate-700 text-xs rounded px-2 py-1 border-none hidden sm:block" value="">
-            {savedViews.map(v => <option key={v.id} value={v.id}>{v.name}</option>)}
-          </select>
-          
-          {/* Export */}
-          <div className="relative group">
-            <button className="p-2 hover:bg-slate-700 rounded" title="Export">📤</button>
-            <div className="absolute right-0 top-10 w-32 bg-slate-800 border border-slate-700 rounded-lg shadow-xl opacity-0 invisible group-hover:opacity-100 group-hover:visible transition-all">
-              <button onClick={() => handleExport('json')} className="w-full px-3 py-2 text-xs text-left hover:bg-slate-700">JSON</button>
-              <button onClick={() => handleExport('markdown')} className="w-full px-3 py-2 text-xs text-left hover:bg-slate-700">Markdown</button>
+              <span className="font-bold text-lg">Agent Dashboard</span>
             </div>
           </div>
-          
-          {/* Fullscreen */}
-          <button onClick={toggleFullscreen} className="p-2 hover:bg-slate-700 rounded" title="Fullscreen (F11)">
-            {isFullscreen ? '⛶' : '⛶'}
-          </button>
-          
-          {/* Theme */}
-          <button onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} className="p-2 hover:bg-slate-700 rounded" title="Toggle theme">
-            {theme === 'dark' ? '☀️' : '🌙'}
-          </button>
-          
-          {/* Shortcuts */}
-          <button onClick={() => setShowShortcuts(true)} className="p-2 hover:bg-slate-700 rounded" title="Shortcuts (Ctrl+K)">⌨️</button>
-          
-          {/* Auth */}
-          <button onClick={() => setShowApiKeyModal(true)} className="p-2 hover:bg-slate-700 rounded" title="API Key">
-            {apiKey ? '🔓' : '🔒'}
-          </button>
+
+          {/* Center - Quick Actions */}
+          <div className="hidden md:flex items-center gap-2">
+            <button onClick={() => setActiveView('workflow')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeView === 'workflow' ? 'bg-indigo-600 text-white' : theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {isRTL ? 'سير العمل' : 'Workflow'}
+            </button>
+            <button onClick={() => setActiveView('agents')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeView === 'agents' ? 'bg-indigo-600 text-white' : theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {isRTL ? 'الوكلاء' : 'Agents'}
+            </button>
+            <button onClick={() => setActiveView('chat')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeView === 'chat' ? 'bg-indigo-600 text-white' : theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {isRTL ? 'المحادثة' : 'Chat'}
+            </button>
+            <button onClick={() => setActiveView('monitor')} className={`px-4 py-2 rounded-lg text-sm font-medium transition-colors ${activeView === 'monitor' ? 'bg-indigo-600 text-white' : theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {isRTL ? 'المراقبة' : 'Monitor'}
+            </button>
+          </div>
+
+          {/* Right Actions */}
+          <div className="flex items-center gap-2">
+            {/* Status */}
+            <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/20 text-emerald-400 text-xs">
+              <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
+              <span>متصل</span>
+            </div>
+
+            {/* Notifications */}
+            <div className="relative">
+              <button onClick={() => setShowNotifications(n => !n)} className={`p-2 rounded-lg relative ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+                <Bell className="w-5 h-5" />
+                {unreadCount > 0 && <span className="absolute -top-1 -right-1 w-5 h-5 bg-red-500 rounded-full text-xs flex items-center justify-center">{unreadCount}</span>}
+              </button>
+
+              {showNotifications && (
+                <div className={`absolute right-0 top-12 w-80 ${theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'} border rounded-xl shadow-2xl max-h-96 overflow-auto`}>
+                  <div className={`flex justify-between items-center p-4 border-b ${theme === 'dark' ? 'border-slate-700' : 'border-slate-200'}`}>
+                    <span className="font-semibold">الإشعارات</span>
+                    <button onClick={() => setNotifications(prev => prev.map(n => ({ ...n, read: true })))} className="text-xs text-indigo-400">قراءة الكل</button>
+                  </div>
+                  {notifications.length === 0 ? (
+                    <p className="p-8 text-center text-slate-500">لا توجد إشعارات</p>
+                  ) : (
+                    notifications.map(n => (
+                      <div key={n.id} className={`p-4 border-b ${theme === 'dark' ? 'border-slate-700/50' : 'border-slate-100'} ${!n.read ? (theme === 'dark' ? 'bg-slate-700/50' : 'bg-indigo-50') : ''}`}>
+                        <div className="flex items-start gap-3">
+                          <div className={`w-2 h-2 mt-2 rounded-full flex-shrink-0 ${n.type === 'success' ? 'bg-emerald-500' : n.type === 'error' ? 'bg-red-500' : n.type === 'warning' ? 'bg-amber-500' : 'bg-blue-500'}`} />
+                          <div>
+                            <p className="font-medium text-sm">{n.title}</p>
+                            <p className="text-xs text-slate-500 mt-1">{n.message}</p>
+                          </div>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Language */}
+            <button onClick={() => setLanguage(l => l === 'en' ? 'ar' : 'en')} className={`px-3 py-1.5 rounded-lg text-sm font-medium ${theme === 'dark' ? 'bg-slate-800 hover:bg-slate-700' : 'bg-slate-100 hover:bg-slate-200'}`}>
+              {language === 'en' ? 'عربي' : 'EN'}
+            </button>
+
+            {/* Theme */}
+            <button onClick={() => setTheme(t => t === 'dark' ? 'light' : 'dark')} className={`p-2 rounded-lg ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {theme === 'dark' ? <Sun className="w-5 h-5" /> : <Moon className="w-5 h-5" />}
+            </button>
+
+            {/* Settings */}
+            <button onClick={() => setShowSettings(s => !s)} className={`p-2 rounded-lg ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              <Settings className="w-5 h-5" />
+            </button>
+          </div>
         </div>
       </header>
 
       {/* Main Content */}
-      <div className="flex h-[calc(100vh-56px)]">
-        {/* Sidebar - Desktop */}
-        <aside className="w-16 lg:w-48 bg-slate-800/50 border-r border-slate-700/50 p-2 hidden md:block">
-          <nav className="space-y-1">
-            {[
-              { id: 'goal', label: 'Goal', icon: '🎯' },
-              { id: 'workflow', label: 'Workflow', icon: '⚙️' },
-              { id: 'roadmap', label: 'Roadmap', icon: '📋' },
-              { id: 'clarification', label: 'Clarify', icon: '❓' },
-              { id: 'explain', label: 'Explain', icon: '💡' },
-              { id: 'health', label: 'Health', icon: '📊' },
-              { id: 'logs', label: 'Logs', icon: '📝' },
-            ].map(item => (
-              <button key={item.id} onClick={() => setActivePanel(item.id)}
-                className={`w-full flex items-center gap-2 px-3 py-2.5 rounded-lg text-sm transition-all ${activePanel === item.id ? 'bg-indigo-600 text-white shadow-lg shadow-indigo-500/20' : 'hover:bg-slate-700/50 text-slate-400 hover:text-white'}`}>
-                <span>{item.icon}</span>
-                <span className="hidden lg:inline">{item.label}</span>
-              </button>
-            ))}
-          </nav>
+      <main className="flex h-[calc(100vh-4rem)]">
+        {/* Sidebar */}
+        <aside className={`${sidebarCollapsed ? 'w-16' : 'w-64'} ${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} border-e transition-all duration-300 overflow-hidden`}>
+          <div className="flex flex-col h-full p-2">
+            <button onClick={() => setSidebarCollapsed(c => !c)} className={`p-2 rounded-lg ${theme === 'dark' ? 'hover:bg-slate-800' : 'hover:bg-slate-100'}`}>
+              {sidebarCollapsed ? <ChevronRight className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
+            </button>
+
+            {!sidebarCollapsed && (
+              <>
+                <div className="mt-4 space-y-2">
+                  <div className={`p-3 rounded-lg ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-50'}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-slate-500">الوكلاء النشطون</span>
+                      <span className="text-lg font-bold text-emerald-400">{agents.filter(a => a.status === 'running').length}</span>
+                    </div>
+                  </div>
+                  <div className={`p-3 rounded-lg ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-50'}`}>
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs text-slate-500">المهام المكتملة</span>
+                      <span className="text-lg font-bold text-blue-400">{workflows.filter(w => w.status === 'completed').length}</span>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
         </aside>
 
-        {/* Mobile Tab Bar */}
-        <div className="fixed bottom-0 left-0 right-0 bg-slate-800/95 backdrop-blur border-t border-slate-700/50 md:hidden z-50">
-          <div className="flex justify-around py-2">
-            {[
-              { id: 'goal', label: 'Goal', icon: '🎯' },
-              { id: 'workflow', label: 'Flow', icon: '⚙️' },
-              { id: 'explain', label: 'Explain', icon: '💡' },
-              { id: 'health', label: 'Health', icon: '📊' },
-            ].map(item => (
-              <button key={item.id} onClick={() => setActivePanel(item.id)}
-                className={`flex flex-col items-center px-3 py-1 text-xs ${activePanel === item.id ? 'text-indigo-400' : 'text-slate-400'}`}>
-                <span className="text-lg">{item.icon}</span>
-                {item.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
         {/* Content Area */}
-        <main className="flex-1 p-4 pb-20 md:pb-4 overflow-auto">
-          {/* Panel Wrapper */}
-          <div className={`transition-all duration-300 ${collapsedPanels.has(activePanel) ? 'h-10' : ''}`}>
-            
-            {/* GOAL PANEL */}
-            {activePanel === 'goal' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Mission Input</h2>
-                  <button onClick={() => togglePanel('goal')} className="text-slate-500 hover:text-white text-lg">−</button>
-                </div>
+        <div className="flex-1 overflow-auto p-6">
+          {/* Workflow View */}
+          {activeView === 'workflow' && (
+            <div className="max-w-4xl mx-auto space-y-6">
+              <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl border p-6 shadow-xl`}>
+                <h2 className="text-xl font-bold mb-4">{isRTL ? '🚀 ابدأ سير عمل جديد' : '🚀 Start New Workflow'}</h2>
                 
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('goal') ? 'hidden' : ''}`}>
-                  <textarea value={goal} onChange={e => setGoal(e.target.value)}
-                    placeholder="Enter your goal... (e.g., 'build a social media platform')"
-                    className="w-full bg-slate-900/50 border border-slate-600/50 rounded-lg px-4 py-3 text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/50 focus:border-transparent transition-all resize-y min-h-[100px]"
-                  />
-                  
-                  <div className="mt-4 flex flex-wrap gap-3">
-                    <select value={mode} onChange={e => setMode(e.target.value)} 
-                      className="bg-slate-700/50 border border-slate-600/50 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/50">
-                      <option value="strict">Strict - Ask all</option>
-                      <option value="balanced">Balanced - Critical</option>
-                      <option value="auto_assume">Auto Assume</option>
-                      <option value="blueprint_only">Blueprint Only</option>
-                    </select>
-                  </div>
-                  
-                  {/* Action Preview */}
-                  <div className="mt-4 p-3 bg-slate-900/50 rounded-lg text-xs text-slate-400">
-                    <span className="font-medium text-slate-300">Flow preview:</span> Clarify → Roadmap → Bootstrap → Execute
-                  </div>
-                  
-                  {/* Actions */}
-                  <div className="mt-4 flex flex-wrap gap-2">
-                    <button onClick={handleClarify} disabled={!goal}
-                      className="px-4 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-all flex items-center gap-2">
-                      ❓ Clarify
-                    </button>
-                    <button onClick={handleRoadmap} disabled={!goal}
-                      className="px-4 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-all flex items-center gap-2">
-                      📋 Roadmap
-                    </button>
-                    <button onClick={handleExecute} disabled={!goal || isExecuting}
-                      className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-all flex items-center gap-2 shadow-lg shadow-indigo-500/20">
-                      {isExecuting ? (
-                        <><span className="w-4 h-4 border-2 border-white/30 border-t-white rounded-full animate-spin"></span> Executing...</>
-                      ) : (
-                        <>▶ Execute</>
-                      )}
-                    </button>
-                    <button onClick={handleExplain} disabled={!workflowId}
-                      className="px-4 py-2 bg-slate-700 hover:bg-slate-600 disabled:opacity-50 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-all">
-                      💡 Explain
-                    </button>
-                  </div>
+                <textarea
+                  value={workflowGoal}
+                  onChange={e => setWorkflowGoal(e.target.value)}
+                  placeholder={isRTL ? 'صف هدفك هنا...' : 'Describe your goal here...'}
+                  className={`w-full h-32 p-4 rounded-xl ${theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'} border resize-none focus:outline-none focus:ring-2 focus:ring-indigo-500/50`}
+                />
+
+                <div className="flex items-center justify-between mt-4">
+                  <select value={executionMode} onChange={e => setExecutionMode(e.target.value as any)} className={`px-3 py-1.5 rounded-lg ${theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'} border text-sm`}>
+                    <option value="fast">{isRTL ? '🚀 سريع' : '🚀 Fast'}</option>
+                    <option value="balanced">{isRTL ? '⚖️ متوازن' : '⚖️ Balanced'}</option>
+                    <option value="thorough">{isRTL ? '🔍 شامل' : '🔍 Thorough'}</option>
+                  </select>
+
+                  <button
+                    onClick={executeWorkflow}
+                    disabled={!workflowGoal.trim() || agents.some(a => a.status === 'running')}
+                    className="px-6 py-3 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 disabled:from-slate-600 disabled:to-slate-600 text-white font-medium rounded-xl transition-all flex items-center gap-2"
+                  >
+                    <Play className="w-5 h-5" />
+                    {isRTL ? 'ابدأ التنفيذ' : 'Start Execution'}
+                  </button>
                 </div>
               </div>
-            )}
 
-            {/* WORKFLOW PANEL */}
-            {activePanel === 'workflow' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Workflow Timeline</h2>
-                  <button onClick={() => togglePanel('workflow')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('workflow') ? 'hidden' : ''}`}>
-                  {/* Timeline */}
-                  <div className="space-y-3">
-                    {[
-                      { step: 1, name: 'Clarify', status: clarification ? 'completed' : workflowId ? 'completed' : 'idle' },
-                      { step: 2, name: 'Plan', status: roadmap ? 'completed' : workflowId ? 'completed' : 'idle' },
-                      { step: 3, name: 'Execute', status: isExecuting ? 'running' : workflowId ? 'completed' : 'idle' },
-                    ].map((item, i) => (
-                      <div key={i} className="flex items-center gap-4">
-                        <div className={`w-8 h-8 rounded-full flex items-center justify-center text-sm font-bold ${
-                          item.status === 'completed' ? 'bg-emerald-500 text-white' :
-                          item.status === 'running' ? 'bg-blue-500 text-white animate-pulse' :
-                          'bg-slate-700 text-slate-400'
-                        }`}>
-                          {item.status === 'completed' ? '✓' : item.step}
+              {/* Agent Grid */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                {agents.map(agent => (
+                  <div key={agent.id} className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-xl border p-4 ${agent.status === 'running' ? 'ring-2 ring-emerald-500/50' : ''}`}>
+                    <div className="flex items-start justify-between mb-3">
+                      <div className="flex items-center gap-3">
+                        <div className={`w-10 h-10 rounded-xl ${agent.status === 'running' ? 'bg-emerald-500' : theme === 'dark' ? 'bg-slate-700' : 'bg-slate-100'} flex items-center justify-center`}>
+                          {getAgentTypeIcon(agent.type)}
                         </div>
-                        <div className="flex-1">
-                          <p className="font-medium">{item.name}</p>
-                          <p className={`text-xs ${
-                            item.status === 'completed' ? 'text-emerald-400' :
-                            item.status === 'running' ? 'text-blue-400' : 'text-slate-500'
-                          }`}>
-                            {item.status === 'completed' ? 'Done' : item.status === 'running' ? 'In progress...' : 'Pending'}
-                          </p>
+                        <div>
+                          <h3 className="font-semibold">{agent.name}</h3>
+                          <p className="text-xs text-slate-500">{agent.model}</p>
                         </div>
-                        {i < 2 && <div className="w-8 h-0.5 bg-slate-700"></div>}
                       </div>
-                    ))}
-                  </div>
-                  
-                  {workflowId && (
-                    <div className="mt-4 p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Workflow ID</p>
-                      <p className="font-mono text-sm">{workflowId}</p>
+                      {getStatusIcon(agent.status)}
                     </div>
-                  )}
-                </div>
-              </div>
-            )}
 
-            {/* ROADMAP PANEL */}
-            {activePanel === 'roadmap' && roadmap && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Project Roadmap</h2>
-                  <button onClick={() => togglePanel('roadmap')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('roadmap') ? 'hidden' : ''}`}>
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Complexity</p>
-                      <p className="font-semibold text-amber-400">{roadmap.complexity}</p>
-                    </div>
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Est. Duration</p>
-                      <p className="font-semibold">{roadmap.estimated_months} months</p>
-                    </div>
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Phases</p>
-                      <p className="font-semibold">{roadmap.development_phases?.length || 0}</p>
-                    </div>
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Architecture</p>
-                      <p className="font-semibold">{roadmap.architecture_type}</p>
-                    </div>
-                  </div>
-                  
-                  <h3 className="text-sm font-semibold text-slate-400 mb-3">Development Phases</h3>
-                  <div className="space-y-2">
-                    {roadmap.development_phases?.map((phase, i) => (
-                      <div key={i} className="flex items-center gap-3 p-3 bg-slate-900/50 rounded-lg">
-                        <span className="w-6 h-6 flex items-center justify-center bg-indigo-600 rounded-full text-xs font-bold">{i + 1}</span>
-                        <span className="font-medium">{phase.Name}</span>
-                        <span className="text-xs text-slate-500 ml-auto">{phase.weeks} weeks</span>
-                      </div>
-                    ))}
-                  </div>
-                  
-                  <h3 className="text-sm font-semibold text-slate-400 mb-3 mt-6">Stack</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {roadmap.recommended_stack?.map((tech, i) => (
-                      <span key={i} className="px-2 py-1 bg-indigo-600/20 text-indigo-300 rounded text-xs">{tech}</span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {/* EXPLAIN PANEL */}
-            {activePanel === 'explain' && explain && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Workflow Explanation</h2>
-                  <button onClick={() => togglePanel('explain')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('explain') ? 'hidden' : ''}`}>
-                  {/* Quick Summary */}
-                  <div className="p-4 bg-indigo-600/20 border border-indigo-500/30 rounded-lg mb-6">
-                    <p className="text-xs text-indigo-400 font-semibold mb-1">SUMMARY</p>
-                    <p className="text-sm">{explain.final_summary}</p>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-4 mb-6">
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Goal</p>
-                      <p className="font-medium text-sm">{explain.goal}</p>
-                    </div>
-                    <div className="p-3 bg-slate-900/50 rounded-lg">
-                      <p className="text-xs text-slate-400">Intent</p>
-                      <p className="font-medium">{explain.intent?.task_type}</p>
-                    </div>
-                  </div>
-                  
-                  {/* Assumptions */}
-                  {explain.assumptions?.length > 0 && (
-                    <div className="mb-6">
-                      <h3 className="text-sm font-semibold text-slate-400 mb-3 flex items-center gap-2">
-                        <span className="w-2 h-2 bg-amber-500 rounded-full"></span>
-                        Assumptions ({explain.assumptions.length})
-                      </h3>
-                      <div className="space-y-2">
-                        {explain.assumptions.map((a: any, i: number) => (
-                          <div key={i} className="p-3 bg-slate-900/50 rounded-lg border-l-2 border-amber-500/50">
-                            <div className="flex items-center gap-2">
-                              <span className="font-mono text-xs text-indigo-400">{a.key}</span>
-                              <span className="text-slate-500">→</span>
-                              <span className="text-sm">{String(a.value)}</span>
-                            </div>
-                            <p className="text-xs text-slate-500 mt-1">{a.reason}</p>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* Decisions */}
-                  {explain.decisions?.length > 0 && (
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-400 mb-3 flex items-center gap-2">
-                        <span className="w-2 h-2 bg-emerald-500 rounded-full"></span>
-                        Decisions ({explain.decisions.length})
-                      </h3>
-                      <div className="space-y-2">
-                        {explain.decisions.map((d: any, i: number) => (
-                          <details key={i} className="p-3 bg-slate-900/50 rounded-lg group">
-                            <summary className="cursor-pointer flex items-center gap-2">
-                              <span className="text-indigo-400 text-sm font-medium">{d.step}</span>
-                              <span className="text-slate-300">{d.decision}</span>
-                            </summary>
-                            <p className="text-xs text-slate-500 mt-2 pl-4 border-l-2 border-slate-700">{d.reason}</p>
-                          </details>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  
-                  {/* Agents */}
-                  {explain.agents_used?.length > 0 && (
-                    <div className="mt-6">
-                      <h3 className="text-sm font-semibold text-slate-400 mb-3">Agents Used</h3>
-                      <div className="flex flex-wrap gap-2">
-                        {explain.agents_used.map((agent: any, i: number) => (
-                          <span key={i} className="px-3 py-1 bg-emerald-600/20 text-emerald-400 rounded-full text-xs">
-                            {agent.agent} ({agent.tasks_assigned} tasks)
-                          </span>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* CLARIFICATION PANEL */}
-            {activePanel === 'clarification' && clarification && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Clarification</h2>
-                  <button onClick={() => togglePanel('clarification')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('clarification') ? 'hidden' : ''}`}>
-                  {clarification.needs_clarification ? (
-                    <div className="space-y-3">
-                      {clarification.questions?.map((q, i) => (
-                        <div key={i} className="p-3 bg-amber-600/20 border border-amber-500/30 rounded-lg flex items-start gap-3">
-                          <span className="text-amber-400">❓</span>
-                          <p className="text-sm">{q}</p>
+                    {agent.progress !== undefined && (
+                      <div className="mt-3">
+                        <div className={`h-2 rounded-full ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                          <div className="h-full rounded-full bg-gradient-to-r from-emerald-500 to-teal-500" style={{ width: `${agent.progress}%` }} />
                         </div>
-                      ))}
-                    </div>
-                  ) : (
-                    <div className="p-4 bg-emerald-600/20 border border-emerald-500/30 rounded-lg text-center">
-                      <span className="text-emerald-400 text-lg">✓</span>
-                      <p className="text-sm text-emerald-300 mt-2">Goal is clear, ready to execute</p>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* HEALTH PANEL */}
-            {activePanel === 'health' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">System Health</h2>
-                  <button onClick={() => togglePanel('health')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('health') ? 'hidden' : ''}`}>
-                  <div className="flex items-center gap-2 mb-4">
-                    <span className={`w-3 h-3 rounded-full ${health?.status === 'ok' ? 'bg-emerald-500' : 'bg-red-500'}`}></span>
-                    <span className="font-medium">{health?.status === 'ok' ? 'All Systems Operational' : 'System Error'}</span>
-                  </div>
-                  <pre className="text-xs font-mono bg-slate-900/50 p-4 rounded-lg overflow-auto max-h-64">
-                    {JSON.stringify(health, null, 2)}
-                  </pre>
-                </div>
-              </div>
-            )}
-
-            {/* LOGS PANEL */}
-            {activePanel === 'logs' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-sm font-semibold text-slate-400 uppercase tracking-wide">Activity Log</h2>
-                  <button onClick={() => togglePanel('logs')} className="text-slate-500 hover:text-white">−</button>
-                </div>
-                
-                <div className={`bg-slate-800/80 backdrop-blur rounded-xl border border-slate-700/50 p-5 shadow-xl ${collapsedPanels.has('logs') ? 'hidden' : ''}`}>
-                  <div className="font-mono text-xs max-h-96 overflow-auto space-y-1" ref={logsEndRef}>
-                    {activities.length === 0 ? (
-                      <p className="text-slate-500 text-center py-8">No activity yet</p>
-                    ) : (
-                      activities.map((a, i) => (
-                        <div key={i} className="flex gap-3 py-1.5 border-b border-slate-700/30 hover:bg-slate-800/50 px-2 -mx-2 rounded">
-                          <span className="text-slate-500 flex-shrink-0">{a.time}</span>
-                          <span className={`flex-shrink-0 w-2 h-2 rounded-full mt-1 ${
-                            a.type === 'error' ? 'bg-red-500' : a.type === 'success' ? 'bg-emerald-500' : 'bg-slate-500'
-                          }`}></span>
-                          <span className={`${a.type === 'error' ? 'text-red-400' : a.type === 'success' ? 'text-emerald-400' : 'text-slate-300'}`}>{a.event}</span>
-                        </div>
-                      ))
+                        <p className="text-xs text-slate-500 mt-1">{Math.round(agent.progress)}%</p>
+                      </div>
                     )}
+
+                    <div className="flex items-center justify-between mt-3 pt-3 border-t border-slate-700/50">
+                      <span className="text-xs text-slate-500">{agent.tasks} {isRTL ? 'مهمة' : 'tasks'}</span>
+                      <span className="text-xs px-2 py-0.5 rounded-full bg-slate-700/50">{agent.type}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Recent Workflows */}
+              <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl border p-6 shadow-xl`}>
+                <h3 className="text-lg font-bold mb-4">{isRTL ? 'سير العمل الأخير' : 'Recent Workflows'}</h3>
+                <div className="space-y-3">
+                  {workflows.slice(0, 5).map(w => (
+                    <div key={w.id} className={`flex items-center justify-between p-4 rounded-xl ${theme === 'dark' ? 'bg-slate-800/50' : 'bg-slate-50'}`}>
+                      <div className="flex items-center gap-3">
+                        {w.status === 'running' ? <div className="w-3 h-3 bg-emerald-500 rounded-full animate-pulse" /> : 
+                         w.status === 'completed' ? <CheckCircle className="w-4 h-4 text-emerald-500" /> : 
+                         <XCircle className="w-4 h-4 text-red-500" />}
+                        <div>
+                          <p className="font-medium">{w.name}</p>
+                          <p className="text-xs text-slate-500">{w.goal.slice(0, 50)}...</p>
+                        </div>
+                      </div>
+                      <span className="text-xs text-slate-500">{w.updatedAt.toLocaleTimeString()}</span>
+                    </div>
+                  ))}
+                  {workflows.length === 0 && (
+                    <p className="text-center text-slate-500 py-8">{isRTL ? 'لا يوجد سير عمل بعد' : 'No workflows yet'}</p>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Agents View */}
+          {activeView === 'agents' && (
+            <div className="max-w-6xl mx-auto">
+              <div className="flex items-center justify-between mb-6">
+                <h2 className="text-2xl font-bold">{isRTL ? '👥 إدارة الوكلاء' : '👥 Agent Management'}</h2>
+                <button className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-lg flex items-center gap-2">
+                  <Plus className="w-4 h-4" />
+                  {isRTL ? 'إضافة وكيل' : 'Add Agent'}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {agents.map(agent => (
+                  <div key={agent.id} className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl border p-6 shadow-xl`}>
+                    <div className="flex items-start gap-4">
+                      <div className={`w-16 h-16 rounded-2xl ${agent.status === 'running' ? 'bg-emerald-500/20' : theme === 'dark' ? 'bg-slate-800' : 'bg-slate-100'} flex items-center justify-center`}>
+                        <Bot className={`w-8 h-8 ${agent.status === 'running' ? 'text-emerald-500' : 'text-indigo-500'}`} />
+                      </div>
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between">
+                          <h3 className="text-lg font-bold">{agent.name}</h3>
+                          {getStatusIcon(agent.status)}
+                        </div>
+                        <p className="text-sm text-slate-500 mt-1">{agent.type} • {agent.model}</p>
+                        
+                        <div className="flex items-center gap-4 mt-4">
+                          <div className="flex-1">
+                            <span className="text-xs text-slate-500">{isRTL ? 'المهام' : 'Tasks'}</span>
+                            <p className="text-lg font-bold">{agent.tasks}</p>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Chat View */}
+          {activeView === 'chat' && (
+            <div className={`max-w-4xl mx-auto ${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl border shadow-xl h-[calc(100vh-12rem)] flex flex-col`}>
+              <div className="flex-1 overflow-auto p-6 space-y-4">
+                {messages.length === 0 && (
+                  <div className="h-full flex items-center justify-center">
+                    <div className="text-center">
+                      <div className={`w-20 h-20 rounded-2xl ${theme === 'dark' ? 'bg-slate-800' : 'bg-slate-100'} flex items-center justify-center mx-auto mb-4`}>
+                        <MessageSquare className="w-10 h-10 text-indigo-500" />
+                      </div>
+                      <h3 className="text-lg font-bold">{isRTL ? 'مرحباً!' : 'Hello!'}</h3>
+                      <p className="text-slate-500 mt-2">{isRTL ? 'كيف يمكنني مساعدتك اليوم؟' : 'How can I help you today?'}</p>
+                    </div>
+                  </div>
+                )}
+                
+                {messages.map(msg => (
+                  <div key={msg.id} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                    <div className={`max-w-[80%] ${msg.role === 'user' ? 'order-2' : ''}`}>
+                      <div className={`px-4 py-3 rounded-2xl ${msg.role === 'user' ? 'bg-indigo-600 text-white' : theme === 'dark' ? 'bg-slate-800' : 'bg-slate-100'}`}>
+                        <p className="whitespace-pre-wrap">{msg.content}</p>
+                      </div>
+                      <p className={`text-xs text-slate-500 mt-1 ${msg.role === 'user' ? 'text-right' : ''}`}>{msg.timestamp.toLocaleTimeString()}</p>
+                    </div>
+                  </div>
+                ))}
+                <div ref={messagesEndRef} />
+              </div>
+
+              <div className={`p-4 border-t ${theme === 'dark' ? 'border-slate-800' : 'border-slate-200'}`}>
+                <div className="flex items-center gap-3">
+                  <input
+                    type="text"
+                    value={inputMessage}
+                    onChange={e => setInputMessage(e.target.value)}
+                    onKeyDown={e => e.key === 'Enter' && !e.shiftKey && (e.preventDefault(), sendMessage())}
+                    placeholder={isRTL ? 'اكتب رسالتك...' : 'Type your message...'}
+                    className={`flex-1 px-4 py-3 rounded-xl ${theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'} border focus:outline-none focus:ring-2 focus:ring-indigo-500/50`}
+                  />
+                  <button onClick={sendMessage} disabled={!inputMessage.trim() || isStreaming} className="p-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:bg-slate-600 text-white">
+                    <Send className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Monitor View */}
+          {activeView === 'monitor' && (
+            <div className="max-w-6xl mx-auto space-y-6">
+              <h2 className="text-2xl font-bold">{isRTL ? '📊 مراقبة النظام' : '📊 System Monitor'}</h2>
+
+              <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+                <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-xl border p-4 shadow-xl`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs text-slate-500">{isRTL ? 'المعالج' : 'CPU'}</p>
+                      <p className="text-2xl font-bold">{systemMetrics.cpu.toFixed(0)}%</p>
+                    </div>
+                    <Cpu className="w-8 h-8 text-indigo-500" />
+                  </div>
+                  <div className="mt-3 h-2 rounded-full bg-slate-700">
+                    <div className="h-full rounded-full bg-indigo-500" style={{ width: `${systemMetrics.cpu}%` }} />
+                  </div>
+                </div>
+
+                <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-xl border p-4 shadow-xl`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs text-slate-500">{isRTL ? 'الذاكرة' : 'Memory'}</p>
+                      <p className="text-2xl font-bold">{systemMetrics.memory.toFixed(0)}%</p>
+                    </div>
+                    <MemoryStick className="w-8 h-8 text-emerald-500" />
+                  </div>
+                  <div className="mt-3 h-2 rounded-full bg-slate-700">
+                    <div className="h-full rounded-full bg-emerald-500" style={{ width: `${systemMetrics.memory}%` }} />
+                  </div>
+                </div>
+
+                <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-xl border p-4 shadow-xl`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs text-slate-500">{isRTL ? 'القرص' : 'Disk'}</p>
+                      <p className="text-2xl font-bold">{systemMetrics.disk.toFixed(0)}%</p>
+                    </div>
+                    <HardDrive className="w-8 h-8 text-amber-500" />
+                  </div>
+                  <div className="mt-3 h-2 rounded-full bg-slate-700">
+                    <div className="h-full rounded-full bg-amber-500" style={{ width: `${systemMetrics.disk}%` }} />
+                  </div>
+                </div>
+
+                <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-xl border p-4 shadow-xl`}>
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-xs text-slate-500">{isRTL ? 'الشبكة' : 'Network'}</p>
+                      <p className="text-2xl font-bold">{systemMetrics.network.toFixed(0)}%</p>
+                    </div>
+                    <Globe className="w-8 h-8 text-blue-500" />
+                  </div>
+                  <div className="mt-3 h-2 rounded-full bg-slate-700">
+                    <div className="h-full rounded-full bg-blue-500" style={{ width: `${systemMetrics.network}%` }} />
                   </div>
                 </div>
               </div>
-            )}
-          </div>
-        </main>
-      </div>
 
-      {/* Toast Container */}
-      <div className="toast-container">
-        {toasts.map(t => (
-          <div key={t.id} className={`toast toast-${t.type}`}>{t.message}</div>
-        ))}
-      </div>
-
-      {/* Modals */}
-      {showApiKeyModal && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={() => setShowApiKeyModal(false)}>
-          <div className="bg-slate-800 p-6 rounded-xl w-96 border border-slate-700 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <h2 className="text-lg font-bold mb-4">API Key</h2>
-            <input type="password" value={apiKey} onChange={e => setApiKey(e.target.value)}
-              placeholder="Enter API key" className="w-full bg-slate-900 border border-slate-600 rounded-lg px-4 py-2 mb-4 focus:outline-none focus:ring-2 focus:ring-indigo-500"
-              autoFocus />
-            <div className="flex gap-2">
-              <button onClick={() => { localStorage.setItem('api_key', apiKey); setShowApiKeyModal(false); addToast('success', 'API key saved'); }}
-                className="flex-1 px-4 py-2 bg-indigo-600 hover:bg-indigo-500 rounded-lg font-medium transition-colors">Save</button>
-              <button onClick={() => { localStorage.removeItem('api_key'); setApiKey(''); setShowApiKeyModal(false); }}
-                className="px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors">Clear</button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {showShortcuts && (
-        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={() => setShowShortcuts(false)}>
-          <div className="bg-slate-800 p-6 rounded-xl w-[500px] max-h-[80vh] overflow-auto border border-slate-700 shadow-2xl" onClick={e => e.stopPropagation()}>
-            <h2 className="text-lg font-bold mb-4">Keyboard Shortcuts</h2>
-            <div className="space-y-1">
-              {[
-                { keys: ['Ctrl', 'Enter'], action: 'Execute workflow' },
-                { keys: ['Ctrl', 'Shift', 'C'], action: 'Clarify goal' },
-                { keys: ['Ctrl', 'Shift', 'R'], action: 'Generate roadmap' },
-                { keys: ['Ctrl', 'Shift', 'E'], action: 'Explain workflow' },
-                { keys: ['Ctrl', 'Z'], action: 'Undo last action' },
-                { keys: ['Ctrl', 'Shift', 'T'], action: 'Toggle theme' },
-                { keys: ['Ctrl', 'K'], action: 'Show shortcuts' },
-                { keys: ['F11'], action: 'Toggle fullscreen' },
-                { keys: ['Esc'], action: 'Close modal' },
-              ].map((s, i) => (
-                <div key={i} className="flex justify-between py-2.5 border-b border-slate-700/50">
-                  <span className="text-sm text-slate-300">{s.action}</span>
-                  <span className="flex gap-1">
-                    {s.keys.map(k => <kbd key={k} className="px-2 py-1 bg-slate-700 rounded text-xs">{k}</kbd>)}
-                  </span>
+              {/* Activity Log */}
+              <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl border p-6 shadow-xl`}>
+                <h3 className="text-lg font-bold mb-4">{isRTL ? '📝 سجل النشاط' : '📝 Activity Log'}</h3>
+                <div className="space-y-2 max-h-96 overflow-auto font-mono text-sm">
+                  {activityLog.map(log => (
+                    <div key={log.id} className="flex items-start gap-3 p-2 rounded hover:bg-slate-800/50">
+                      <span className="text-slate-500 text-xs">{log.timestamp.toLocaleTimeString()}</span>
+                      <div className={`w-2 h-2 mt-1.5 rounded-full ${log.level === 'error' ? 'bg-red-500' : log.level === 'success' ? 'bg-emerald-500' : log.level === 'warning' ? 'bg-amber-500' : 'bg-blue-500'}`} />
+                      <span className={log.level === 'error' ? 'text-red-400' : log.level === 'success' ? 'text-emerald-400' : 'text-slate-300'}>{log.message}</span>
+                    </div>
+                  ))}
+                  {activityLog.length === 0 && (
+                    <p className="text-center text-slate-500 py-8">{isRTL ? 'لا يوجد نشاط بعد' : 'No activity yet'}</p>
+                  )}
                 </div>
-              ))}
+              </div>
             </div>
-            <button onClick={() => setShowShortcuts(false)} className="w-full mt-4 px-4 py-2 bg-slate-700 hover:bg-slate-600 rounded-lg transition-colors">Close</button>
+          )}
+        </div>
+      </main>
+
+      {/* Settings Modal */}
+      {showSettings && (
+        <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center z-50" onClick={() => setShowSettings(false)}>
+          <div className={`${theme === 'dark' ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'} rounded-2xl w-[500px] max-h-[80vh] overflow-auto border shadow-2xl p-6`} onClick={e => e.stopPropagation()}>
+            <h2 className="text-xl font-bold mb-4">{isRTL ? '⚙️ الإعدادات' : '⚙️ Settings'}</h2>
+            <button onClick={() => setShowSettings(false)} className="absolute top-4 right-4 p-2 hover:bg-slate-800 rounded-lg">
+              <XCircle className="w-5 h-5" />
+            </button>
+            
+            <div className="space-y-4">
+              <div>
+                <label className="text-sm text-slate-500 block mb-1">{isRTL ? 'مفتاح API' : 'API Key'}</label>
+                <input type="password" placeholder="sk-..." className={`w-full px-4 py-2 rounded-lg ${theme === 'dark' ? 'bg-slate-800 border-slate-700' : 'bg-slate-100 border-slate-200'} border`} />
+              </div>
+              
+              <div className="flex gap-3 mt-6">
+                <button onClick={() => setTheme('dark')} className={`flex-1 p-4 rounded-xl border ${theme === 'dark' ? 'border-indigo-500 bg-indigo-600/20' : 'border-slate-700'}`}>
+                  <Moon className="w-5 h-5 mx-auto mb-2" />
+                  <span className="text-sm">{isRTL ? 'داكن' : 'Dark'}</span>
+                </button>
+                <button onClick={() => setTheme('light')} className={`flex-1 p-4 rounded-xl border ${theme === 'light' ? 'border-indigo-500 bg-indigo-600/20' : 'border-slate-200'}`}>
+                  <Sun className="w-5 h-5 mx-auto mb-2" />
+                  <span className="text-sm">{isRTL ? 'فاتح' : 'Light'}</span>
+                </button>
+              </div>
+            </div>
           </div>
         </div>
       )}
     </div>
   );
 }
-
-export default App;
