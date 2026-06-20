@@ -936,6 +936,120 @@ async def api_templates_create(request: Request):
         return {"error": str(e)}
 
 
+# ── Meta-Agent Layer ─────────────────────────────────────────────────────────────
+
+try:
+    from core.meta_agent import meta_agent, MetaAgentRequest, ExecutionMode
+    META_AGENT_AVAILABLE = True
+except ImportError as e:
+    META_AGENT_AVAILABLE = False
+    print(f"Warning: Meta-Agent not available: {e}")
+
+
+class MetaExecuteRequest(BaseModel):
+    goal: str
+    stack: Optional[str] = None
+    constraints: Optional[Dict] = None
+    mode: Optional[str] = "safe"
+
+
+@app.post("/meta/execute")
+async def meta_execute(request: MetaExecuteRequest):
+    """
+    Execute a goal through the Meta-Agent intelligent control layer.
+    
+    The Meta-Agent:
+    1. Analyzes intent and classifies the task
+    2. Generates an execution plan with subtasks
+    3. Coordinates agent selection and assignment
+    4. Guards against runaway execution
+    5. Validates output quality
+    6. Stores workflow state in memory
+    7. Assembles final unified result
+    
+    Request Body:
+        goal: High-level user goal (required)
+        stack: Technology stack hint (optional)
+        constraints: Execution constraints (optional)
+        mode: Execution mode - safe/fast/strict (optional, default: safe)
+    
+    Returns:
+        Workflow result with intent, plan, subtask results, and quality scores
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available", "detail": "Import failed"}
+    
+    try:
+        # Convert mode string to enum
+        mode = ExecutionMode.SAFE
+        if request.mode == "fast":
+            mode = ExecutionMode.FAST
+        elif request.mode == "strict":
+            mode = ExecutionMode.STRICT
+        
+        # Create meta-agent request
+        meta_request = MetaAgentRequest(
+            goal=request.goal,
+            stack=request.stack,
+            constraints=request.constraints,
+            mode=mode
+        )
+        
+        # Execute through meta-agent
+        result = await meta_agent.execute(meta_request)
+        
+        return {
+            "workflow_id": result.workflow_id,
+            "success": result.success,
+            "intent": result.intent,
+            "plan": result.plan,
+            "subtask_results": result.subtask_results,
+            "agent_assignments": result.agent_assignments,
+            "quality_scores": result.quality_scores,
+            "execution_summary": result.execution_summary,
+            "errors": result.errors,
+            "execution_time": result.execution_time
+        }
+    except Exception as e:
+        return {"error": str(e), "workflow_id": None}
+
+
+@app.get("/meta/workflow/{workflow_id}")
+async def meta_get_workflow(workflow_id: str):
+    """Get the state of a meta-agent workflow."""
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.memory_manager import memory_manager
+        state = memory_manager.get_workflow_state(workflow_id)
+        if state:
+            return state.to_dict()
+        return {"error": "Workflow not found"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/meta/workflows")
+async def meta_list_workflows():
+    """List all meta-agent workflows."""
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.memory_manager import memory_manager
+        workflows = memory_manager.get_all_workflows()
+        return {
+            "workflows": [
+                {"workflow_id": w.workflow_id, "goal": w.original_goal, 
+                 "state": w.completion_state, "created_at": w.created_at}
+                for w in workflows
+            ]
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
 # ── v7.0 Middleware ──────────────────────────────────────────
 
 @app.middleware("http")
