@@ -15,6 +15,7 @@ from core.execution_guard import execution_guard, ExecutionGuard
 from core.quality_manager import quality_manager, QualityManager, QualityVerdict
 from core.memory_manager import memory_manager, MemoryManager
 from core.result_assembler import result_assembler, ResultAssembler, FinalResult
+from core.learning_engine import learning_engine, LearningEngine
 
 
 class ExecutionMode(Enum):
@@ -61,6 +62,7 @@ class MetaAgent:
         self.quality_manager = quality_manager
         self.memory_manager = memory_manager
         self.result_assembler = result_assembler
+        self.learning_engine = learning_engine
     
     async def execute(self, request: MetaAgentRequest) -> MetaAgentResponse:
         start_time = time.time()
@@ -160,6 +162,23 @@ class MetaAgent:
         # Step 4: Mark complete
         self.memory_manager.mark_complete(workflow_id, "completed" if not errors else "partial")
         self.result_assembler.add_trace("workflow_completed", {"success": len(errors) == 0})
+        
+        # Step 5: Learn from workflow
+        workflow_data = {
+            "workflow_id": workflow_id,
+            "goal": request.goal,
+            "intent": intent.to_dict(),
+            "goal_size": goal_size.value,
+            "plan": plan_data,
+            "phases_summary": phases_summary,
+            "agent_assignments": agent_assignments,
+            "quality_scores": quality_scores,
+            "success": len(errors) == 0,
+            "errors": errors,
+            "execution_time": time.time() - start_time,
+            "resumed": resumed
+        }
+        learning_engine.learn_from_workflow(workflow_data)
         
         execution_time = time.time() - start_time
         

@@ -1,0 +1,95 @@
+{
+  "records": [
+    {
+      "workflow_id": "wf1",
+      "goal": "build a simple API",
+      "goal_hash": "ec49a05a4c45",
+      "intent_type": "api_build",
+      "goal_size": "small",
+      "decomposition": {
+        "phases": [
+          "phase1"
+        ]
+      },
+      "agents_used": [
+        "openhands",
+        "aider"
+      ],
+      "strategy_used": "single_phase",
+      "success": true,
+      "success_score": 1.0,
+      "efficiency_score": 0.9666666666666667,
+      "quality_score": 0.75,
+      "total_score": 0.8933333333333334,
+      "execution_time": 120,
+      "retry_count": 0,
+      "phase_count": 0,
+      "failures": [],
+      "insights": [
+        "Workflow completed successfully"
+      ],
+      "timestamp": 1781923512.277579
+    },
+    {
+      "workflow_id": "wf2",
+      "goal": "build a simple API",
+      "goal_hash": "ec49a05a4c45",
+      "intent_type": "api_build",
+      "goal_size": "small",
+      "decomposition": {
+        "phases": [
+          "phase1"
+        ]
+      },
+      "agents_used": [
+        "openhands"
+      ],
+      "strategy_used": "single_phase",
+      "success": true,
+      "success_score": 1.0,
+      "efficiency_score": 0.9722222222222222,
+      "quality_score": 0.9,
+      "total_score": 0.9544444444444444,
+      "execution_time": 100,
+      "retry_count": 0,
+      "phase_count": 0,
+      "failures": [],
+      "insights": [
+        "Workflow completed successfully"
+      ],
+      "timestamp": 1781923512.2777717
+    }
+  ],
+  "agent_performance": {
+    "openhands": {
+      "agent_id": "openhands",
+      "task_types": [],
+      "success_count": 2,
+      "failure_count": 0,
+      "total_runs": 2,
+      "avg_quality": 0.825,
+      "avg_speed": 110.0,
+      "score": 0.9299999999999999
+    },
+    "aider": {
+      "agent_id": "aider",
+      "task_types": [],
+      "success_count": 1,
+      "failure_count": 0,
+      "total_runs": 1,
+      "avg_quality": 0.75,
+      "avg_speed": 120.0,
+      "score": 0.9
+    }
+  },
+  "failure_patterns": {},
+  "strategy_insights": {
+    "single_phase": {
+      "strategy": "single_phase",
+      "success_rate": 1.0,
+      "avg_execution_time": 110.0,
+      "recommended_for": [],
+      "success_count": 2
+    }
+  }
+}

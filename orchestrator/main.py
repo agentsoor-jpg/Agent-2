@@ -942,6 +942,7 @@ try:
     from core.meta_agent import meta_agent, MetaAgentRequest, ExecutionMode
     from core.goal_decomposer import goal_decomposer
     from core.planning_engine import planning_engine
+    from core.learning_engine import learning_engine
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -1099,6 +1100,59 @@ async def meta_list_workflows():
                 for w in workflows
             ]
         }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/meta/learning")
+async def meta_learning():
+    """Get learning summary with best strategies and agent rankings."""
+    try:
+        from core.learning_engine import learning_engine
+        return learning_engine.get_learning_summary()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/meta/insights")
+async def meta_insights():
+    """Get learned patterns and optimization opportunities."""
+    try:
+        from core.learning_engine import learning_engine
+        return learning_engine.get_insights()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/learning/export")
+async def meta_learning_export():
+    """Export all learning data as JSON."""
+    try:
+        from core.learning_engine import learning_engine
+        return learning_engine.export_learning_data()
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/learning/import")
+async def meta_learning_import(Request):
+    """Import learning data from JSON."""
+    try:
+        from core.learning_engine import learning_engine
+        data = await Request.json()
+        success = learning_engine.import_learning_data(data)
+        return {"success": success, "message": "Learning data imported" if success else "Import failed"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/learning/reset")
+async def meta_learning_reset():
+    """Reset all learning data."""
+    try:
+        from core.learning_engine import learning_engine
+        learning_engine.reset_learning_data()
+        return {"success": True, "message": "Learning data reset"}
     except Exception as e:
         return {"error": str(e)}
 
