@@ -950,6 +950,12 @@ try:
     from core.scope_resolver import scope_resolver
     from core.explain_engine import explain_engine
     from core.rollback_manager import rollback_manager
+    from core.reuse_engine import reuse_engine
+    from core.repo_search_engine import repo_search_engine
+    from core.repo_evaluator import repo_evaluator
+    from core.template_matcher import template_matcher
+    from core.import_manager import import_manager
+    from core.adaptation_engine import adaptation_engine
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -1405,6 +1411,202 @@ async def meta_rollback(workflow_id: str, snapshot_id: str, target_path: str = "
     try:
         success = rollback_manager.rollback_to_snapshot(workflow_id, snapshot_id, target_path)
         return {"success": success, "workflow_id": workflow_id, "snapshot_id": snapshot_id}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+# ── Reuse Endpoints ────────────────────────────────────────────────────────────────
+
+
+class ReuseSearchRequest(BaseModel):
+    goal: str
+    stack: Optional[List[str]] = None
+    repo_url: Optional[str] = None
+    max_results: Optional[int] = 5
+
+
+class ReuseEvaluateRequest(BaseModel):
+    candidate: Dict
+    license: Optional[str] = None
+
+
+class ReuseImportRequest(BaseModel):
+    candidate: Dict
+    mode: Optional[str] = "partial"
+    workspace: Optional[str] = "project"
+
+
+@app.post("/meta/reuse/search")
+async def meta_reuse_search(request: ReuseSearchRequest):
+    """
+    Search for candidate repositories/templates.
+    Returns max 10 candidates, top 5 by default.
+    """
+    try:
+        results = repo_search_engine.search(
+            goal=request.goal,
+            stack=request.stack,
+            repo_url=request.repo_url,
+            max_results=request.max_results
+        )
+        return results
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/reuse/evaluate")
+async def meta_reuse_evaluate(request: ReuseEvaluateRequest):
+    """
+    Evaluate a candidate repository before import.
+    Checks license, size, complexity, and feature overlap.
+    """
+    try:
+        candidate = request.candidate
+        if request.license:
+            candidate["license"] = request.license
+        
+        result = repo_evaluator.evaluate(candidate)
+        
+        return {
+            "approved": result.approved,
+            "score": round(result.score, 2),
+            "strengths": result.strengths,
+            "risks": result.risks,
+            "license": result.license,
+            "license_status": result.license_status.value,
+            "recommended_import_mode": result.recommended_import_mode
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/reuse/import")
+async def meta_reuse_import(request: ReuseImportRequest):
+    """
+    Import a repository into workspace.
+    Supports: scaffold_only, partial, full modes.
+    """
+    try:
+        result = import_manager.import_repo(
+            candidate=request.candidate,
+            mode=request.mode,
+            workspace=request.workspace
+        )
+        
+        return {
+            "success": result.success,
+            "imported_files": result.imported_files,
+            "skipped_files": result.skipped_files,
+            "detected_services": result.detected_services,
+            "conflict_report": result.conflict_report,
+            "error": result.error
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/reuse/adapt")
+async def meta_reuse_adapt(request: ReuseSearchRequest):
+    """
+    Create adaptation plan for imported repository.
+    Determines what to reuse, generate, or modify.
+    """
+    try:
+        # First search for candidates
+        search_results = repo_search_engine.search(
+            goal=request.goal,
+            stack=request.stack,
+            repo_url=request.repo_url,
+            max_results=1
+        )
+        
+        if not search_results.get("candidates"):
+            return {"error": "No candidates found"}
+        
+        best_candidate = search_results["candidates"][0]
+        
+        plan = adaptation_engine.create_plan(
+            imported_repo=best_candidate,
+            user_goal=request.goal,
+            stack=request.stack
+        )
+        
+        return {
+            "candidate": best_candidate,
+            "reused_modules": plan.reused_modules,
+            "generated_modules": plan.generated_modules,
+            "modified_modules": plan.modified_modules,
+            "modules_to_remove": plan.modules_to_remove,
+            "adaptation_steps": plan.adaptation_steps
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/reuse/rollback")
+async def meta_reuse_rollback(workspace: str = "project"):
+    """
+    Remove all imported files and restore pre-import state.
+    """
+    try:
+        success = import_manager.rollback_import(workspace)
+        return {"success": success, "workspace": workspace}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/reuse/execute")
+async def meta_reuse_execute(request: ReuseSearchRequest):
+    """
+    Full reuse flow: search, evaluate, import, adapt.
+    """
+    try:
+        # 1. Search
+        search_results = repo_search_engine.search(
+            goal=request.goal,
+            stack=request.stack,
+            repo_url=request.repo_url,
+            max_results=1
+        )
+        
+        if not search_results.get("candidates"):
+            return {"step": "search", "status": "no_candidates", "recommendation": "generate_from_scratch"}
+        
+        candidate = search_results["candidates"][0]
+        
+        # 2. Evaluate
+        evaluation = repo_evaluator.evaluate(candidate)
+        
+        if not evaluation.approved:
+            return {
+                "step": "evaluate",
+                "status": "rejected",
+                "reason": evaluation.risks,
+                "recommendation": "generate_from_scratch"
+            }
+        
+        # 3. Import
+        import_result = import_manager.import_repo(candidate, mode=evaluation.recommended_import_mode)
+        
+        # 4. Adapt
+        adaptation_plan = adaptation_engine.create_plan(candidate, request.goal, request.stack)
+        
+        return {
+            "step": "complete",
+            "reuse_decision": "import_external_repo",
+            "reason": f"Repository matches stack and covers {len(adaptation_plan.reused_modules)} modules",
+            "candidate_score": round(evaluation.score, 2),
+            "license": evaluation.license,
+            "license_status": evaluation.license_status.value,
+            "import_mode": evaluation.recommended_import_mode,
+            "modules_to_reuse": adaptation_plan.reused_modules,
+            "modules_to_generate": adaptation_plan.generated_modules,
+            "risks": evaluation.risks,
+            "import_result": {
+                "imported_files": len(import_result.imported_files),
+                "success": import_result.success
+            }
+        }
     except Exception as e:
         return {"error": str(e)}
 
