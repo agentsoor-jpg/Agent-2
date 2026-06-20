@@ -2,24 +2,67 @@
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="UTF-8">
-<title>Agent Dashboard - UPDATED!</title>
+<title>Agent Dashboard</title>
 <style>
-body{font-family:Tajawal,sans-serif;background:#0f172a;color:#fff;padding:20px}
-h1{background:linear-gradient(135deg,#6366f1,#a855f7);-webkit-background-clip:text;-webkit-text-fill-color:transparent}
-.agent{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:16px;margin:8px 0}
-.agent.running{border-color:#10b981}
-.status{width:10px;height:10px;border-radius:50%;display:inline-block}
-.status.idle{background:#64748b}
-.status.running{background:#10b981}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:sans-serif;background:#0f172a;color:#f1f5f9;min-height:100vh}
+.header{background:rgba(15,23,42,.95);padding:0 24px;height:64px;display:flex;align-items:center;justify-content:space-between}
+.logo{display:flex;align-items:center;gap:12px}
+.logo-icon{width:40px;height:40px;background:linear-gradient(135deg,#6366f1,#a855f7);border-radius:10px}
+.nav-btn{padding:8px 16px;border-radius:8px;border:none;background:transparent;color:#94a3b8;font-size:14px;cursor:pointer}
+.nav-btn.active{background:#6366f1;color:#fff}
+.main-container{display:flex;min-height:calc(100vh - 64px)}
+.sidebar{width:240px;background:#1e293b;border-left:1px solid #334155;padding:20px}
+.content{flex:1;padding:24px}
+.card{background:#1e293b;border:1px solid #334155;border-radius:16px;padding:24px;margin-bottom:24px}
+.card-title{font-size:18px;font-weight:700;margin-bottom:20px}
+.view{display:none}
+.view.active{display:block}
+.workflow-input{width:100%;min-height:120px;padding:16px;background:#0f172a;border:1px solid #334155;border-radius:12px;color:#f1f5f9;font-size:14px}
+.agents-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(250px,1fr));gap:16px}
+.agent-card{background:#1e293b;border:1px solid #334155;border-radius:12px;padding:20px}
 </style>
 </head>
 <body>
-<h1>Agent Dashboard - UPDATED!</h1>
-<p>Status: <span style="color:#10b981">متصل</span></p>
-<div id="agents"></div>
+<header class="header">
+<div class="logo"><div class="logo-icon"></div><span>Agent Dashboard</span></div>
+<div>
+<button class="nav-btn active" data-view="workflow">Workflow</button>
+<button class="nav-btn" data-view="agents">Agents</button>
+<button class="nav-btn" data-view="chat">Chat</button>
+<button class="nav-btn" data-view="monitor">Monitor</button>
+</div>
+</header>
+<div class="main-container">
+<aside class="sidebar">
+<div>Active Agents: <span id="activeAgents">0</span></div>
+<div>Completed Tasks: <span id="completedTasks">0</span></div>
+</aside>
+<main class="content">
+<div class="view active" id="workflowView">
+<div class="card">
+<div class="card-title">Start New Workflow</div>
+<textarea class="workflow-input" id="workflowInput" placeholder="Describe your goal..."></textarea>
+<button class="nav-btn active" onclick="executeWorkflow()">Execute</button>
+</div>
+<div class="card">
+<div class="card-title">Agents</div>
+<div class="agents-grid" id="agentsGrid"></div>
+</div>
+</div>
+<div class="view" id="agentsView"><div class="card"><div class="card-title">Agent Management</div><div class="agents-grid" id="agentsFullGrid"></div></div></div>
+<div class="view" id="chatView"><div class="card"><div class="card-title">Chat</div><input type="text" id="chatInput" placeholder="Type your message..."></div></div>
+<div class="view" id="monitorView"><div class="card"><div class="card-title">System Monitor</div><div>CPU: <span id="cpuValue">0%</span></div><div>Memory: <span id="memoryValue">0%</span></div></div></div>
+</main>
+</div>
 <script>
-const agents=[{name:"المخطط الرئيسي",type:"orchestrator",status:"idle"},{name:"مطور الويب",type:"coder",status:"idle"}];
-document.getElementById("agents").innerHTML=agents.map(a=>'<div class="agent">'+a.name+'</div>').join("");
+let agents=[{id:"1",name:"Main Planner",type:"orchestrator",status:"idle",model:"Claude-3.5",tasks:0},{id:"2",name:"Web Developer",type:"coder",status:"idle",model:"GPT-4",tasks:0},{id:"3",name:"Code Reviewer",type:"reviewer",status:"idle",model:"Claude-3.5",tasks:0},{id:"4",name:"QA Tester",type:"tester",status:"idle",model:"GPT-4",tasks:0}];
+function init(){document.querySelectorAll(".nav-btn").forEach(btn=>btn.addEventListener("click",()=>switchView(btn.dataset.view)));setInterval(()=>{document.getElementById("cpuValue").textContent=(Math.random()*100).toFixed(0)+"%";document.getElementById("memoryValue").textContent=(40+Math.random()*30).toFixed(0)+"%";},2000);renderAgents()}
+function switchView(view){document.querySelectorAll(".nav-btn").forEach(b=>b.classList.toggle("active",b.dataset.view===view));document.querySelectorAll(".view").forEach(v=>v.classList.toggle("active",v.id===view+"View"));if(view==="agents")renderAgentsFull()}
+function renderAgents(){document.getElementById("agentsGrid").innerHTML=agents.map(a=>'<div class="agent-card"><b>'+a.name+'</b><br><small>'+a.type+'</small><br>Status: '+a.status+'</div>').join("")}
+function renderAgentsFull(){const g=document.getElementById("agentsFullGrid");if(g)g.innerHTML=agents.map(a=>'<div class="agent-card"><b>'+a.name+'</b><br><small>'+a.type+'</small><br>Status: '+a.status+'</div>').join("")}
+function executeWorkflow(){const goal=document.getElementById("workflowInput").value.trim();if(!goal){alert("Please enter a goal");return;}agents.forEach(a=>{a.status="running"});renderAgents();setTimeout(()=>{agents.forEach(a=>{a.status="idle"});renderAgents();alert("Workflow completed!")},3000)}
+document.addEventListener("DOMContentLoaded",init);
 </script>
 </body>
 </html>
