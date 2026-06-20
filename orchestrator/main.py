@@ -945,6 +945,9 @@ try:
     from core.learning_engine import learning_engine
     from core.roadmap_generator import roadmap_generator
     from core.repo_designer import repo_designer
+    from core.clarification_engine import clarification_engine, ClarificationMode
+    from core.assumption_manager import assumption_manager
+    from core.scope_resolver import scope_resolver
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -1202,6 +1205,142 @@ class BootstrapRequest(BaseModel):
     confirm: bool = False
     overwrite: bool = False
     dry_run: bool = True
+
+
+class ClarifyRequest(BaseModel):
+    goal: str
+    mode: Optional[str] = "balanced"
+
+
+class ResolveRequest(BaseModel):
+    goal: str
+    answers: Optional[Dict[str, str]] = None
+    mode: Optional[str] = "balanced"
+
+
+@app.post("/meta/clarify")
+async def meta_clarify(request: ClarifyRequest):
+    """
+    Analyze a goal and return clarification questions or assumptions.
+    
+    Modes:
+    - strict: Ask all important questions
+    - balanced: Ask only critical blockers (max 3)
+    - auto_assume: Proceed with safe defaults, no questions
+    - blueprint_only: Return roadmap/blueprint without questions
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        mode = ClarificationMode(request.mode) if request.mode else ClarificationMode.BALANCED
+        
+        # Analyze ambiguities
+        clarification = clarification_engine.analyze(request.goal, mode)
+        
+        # Get scope resolution
+        scope = scope_resolver.resolve(request.goal)
+        
+        # Generate default assumptions
+        assumptions = assumption_manager.generate_defaults(request.goal, clarification.ambiguities)
+        
+        return {
+            "needs_clarification": clarification.needs_clarification,
+            "mode": mode.value,
+            "scope": scope,
+            "ambiguities": [
+                {"category": a.category, "severity": a.severity, "description": a.description}
+                for a in clarification.ambiguities
+            ],
+            "questions": clarification.questions,
+            "proposed_assumptions": assumption_manager.to_dict_list(assumptions),
+            "can_proceed_with_assumptions": mode in [ClarificationMode.AUTO_ASSUME, ClarificationMode.BLUEPRINT_ONLY]
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/resolve")
+async def meta_resolve(request: ResolveRequest):
+    """
+    Resolve ambiguities with user answers or auto-assume.
+    Returns resolved intent, scope, and execution plan.
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        mode = request.mode or "balanced"
+        answers = request.answers or {}
+        
+        # Get clarification info
+        clarification = clarification_engine.analyze(request.goal, ClarificationMode(mode))
+        
+        # Generate assumptions
+        assumptions = assumption_manager.generate_defaults(request.goal, clarification.ambiguities)
+        
+        # Apply user answers
+        for assumption in assumptions:
+            if assumption.key in answers:
+                assumption.value = answers[assumption.key]
+                assumption.confirmed = True
+                assumption.source = "user"
+        
+        # Get scope
+        scope = scope_resolver.resolve(request.goal)
+        
+        # Determine next step
+        next_step = "roadmap_generation"
+        if scope["direct_execution_allowed"]:
+            next_step = "execution"
+        elif mode == "blueprint_only":
+            next_step = "roadmap_only"
+        
+        return {
+            "goal": request.goal,
+            "resolved_scope": scope,
+            "mode": mode,
+            "assumptions": assumption_manager.to_dict_list(assumptions),
+            "next_step": next_step,
+            "can_execute": scope["direct_execution_allowed"] or mode in ["auto_assume", "blueprint_only"]
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/re-clarify")
+async def meta_reclarify(workflow_id: str):
+    """
+    Re-run clarification for an existing workflow.
+    Useful if user wants to refine answers.
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.memory_manager import memory_manager
+        state = memory_manager.get_workflow_state(workflow_id)
+        
+        if not state:
+            return {"error": "Workflow not found"}
+        
+        # Re-run clarification on original goal
+        clarification = clarification_engine.analyze(state.original_goal, ClarificationMode.BALANCED)
+        scope = scope_resolver.resolve(state.original_goal)
+        
+        return {
+            "workflow_id": workflow_id,
+            "original_goal": state.original_goal,
+            "scope": scope,
+            "ambiguities": [
+                {"category": a.category, "severity": a.severity}
+                for a in clarification.ambiguities
+            ],
+            "questions": clarification.questions,
+            "current_assumptions": state.intent.get("assumptions", [])
+        }
+    except Exception as e:
+        return {"error": str(e)}
 
 
 @app.post("/meta/bootstrap")
