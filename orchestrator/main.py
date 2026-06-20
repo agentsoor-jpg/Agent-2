@@ -948,6 +948,8 @@ try:
     from core.clarification_engine import clarification_engine, ClarificationMode
     from core.assumption_manager import assumption_manager
     from core.scope_resolver import scope_resolver
+    from core.explain_engine import explain_engine
+    from core.rollback_manager import rollback_manager
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -1339,6 +1341,70 @@ async def meta_reclarify(workflow_id: str):
             "questions": clarification.questions,
             "current_assumptions": state.intent.get("assumptions", [])
         }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/meta/explain/{workflow_id}")
+async def meta_explain(workflow_id: str, detail: str = "summary", format: str = "json"):
+    """
+    Get a human-readable explanation of workflow execution.
+    
+    Parameters:
+    - detail: "summary" (default) or "full" (complete trace)
+    - format: "json" (default) or "markdown" (human-readable report)
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.memory_manager import memory_manager
+        
+        state = memory_manager.get_workflow_state(workflow_id)
+        if not state:
+            return {"error": "Workflow not found"}
+        
+        # Build workflow data from state
+        workflow_data = {
+            "workflow_id": workflow_id,
+            "goal": state.original_goal,
+            "intent": state.intent,
+            "scope": {"size": state.goal_size},
+            "assumptions": state.decisions,
+            "decisions": state.decisions,
+            "agent_assignments": state.agent_assignments,
+            "quality_scores": state.retries,
+            "errors": [],
+            "phases_summary": state.phase_status,
+            "success": state.completion_state == "completed",
+            "execution_trace": state.decisions
+        }
+        
+        # Generate explanation
+        if format == "markdown":
+            return {"markdown": explain_engine.to_markdown(workflow_data, detail)}
+        
+        return explain_engine.explain_workflow(workflow_data, detail)
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.get("/meta/snapshots/{workflow_id}")
+async def meta_list_snapshots(workflow_id: str):
+    """List all snapshots for a workflow."""
+    try:
+        snapshots = rollback_manager.list_snapshots(workflow_id)
+        return {"workflow_id": workflow_id, "snapshots": snapshots}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+@app.post("/meta/rollback/{workflow_id}/{snapshot_id}")
+async def meta_rollback(workflow_id: str, snapshot_id: str, target_path: str = "/workspaces"):
+    """Rollback to a specific snapshot."""
+    try:
+        success = rollback_manager.rollback_to_snapshot(workflow_id, snapshot_id, target_path)
+        return {"success": success, "workflow_id": workflow_id, "snapshot_id": snapshot_id}
     except Exception as e:
         return {"error": str(e)}
 

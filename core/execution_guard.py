@@ -21,18 +21,27 @@ class ExecutionGuard:
         max_retries: int = 3,
         max_loop_depth: int = 10,
         max_identical_outputs: int = 3,
-        timeout_seconds: int = 600
+        timeout_seconds: int = 600,
+        max_steps_per_workflow: int = 250,
+        max_files_generated: int = 5000,
+        max_execution_time_per_workflow: int = 7200
     ):
         self.max_retries = max_retries
         self.max_loop_depth = max_loop_depth
         self.max_identical_outputs = max_identical_outputs
         self.timeout_seconds = timeout_seconds
+        self.max_steps_per_workflow = max_steps_per_workflow
+        self.max_files_generated = max_files_generated
+        self.max_execution_time_per_workflow = max_execution_time_per_workflow
         
         self._retry_count: Dict[str, int] = defaultdict(int)
         self._loop_depth: Dict[str, int] = defaultdict(int)
         self._output_history: Dict[str, List[str]] = defaultdict(list)
         self._task_start_times: Dict[str, float] = {}
         self._failed_tasks: Dict[str, int] = defaultdict(int)
+        self._workflow_steps: Dict[str, int] = defaultdict(int)
+        self._files_generated: Dict[str, int] = defaultdict(int)
+        self._workflow_start_times: Dict[str, float] = {}
     
     def check_task_start(self, task_id: str) -> GuardDecision:
         if task_id in self._failed_tasks and self._failed_tasks[task_id] >= self.max_retries:
@@ -121,6 +130,52 @@ class ExecutionGuard:
             'loop_depth': self._loop_depth.get(task_id, 0),
             'failure_count': self._failed_tasks.get(task_id, 0),
             'elapsed_time': time.time() - self._task_start_times.get(task_id, time.time())
+        }
+    
+    # Workflow-level guards
+    def check_workflow_limits(self, workflow_id: str) -> GuardDecision:
+        """Check if workflow has exceeded any limits."""
+        if self._workflow_steps.get(workflow_id, 0) >= self.max_steps_per_workflow:
+            return GuardDecision(
+                allowed=False,
+                reason=f"Workflow {workflow_id} exceeded max steps ({self.max_steps_per_workflow})",
+                should_retry=False
+            )
+        
+        elapsed = time.time() - self._workflow_start_times.get(workflow_id, time.time())
+        if elapsed > self.max_execution_time_per_workflow:
+            return GuardDecision(
+                allowed=False,
+                reason=f"Workflow {workflow_id} exceeded max execution time ({self.max_execution_time_per_workflow}s)",
+                should_retry=False
+            )
+        
+        return GuardDecision(allowed=True, reason="Workflow within limits")
+    
+    def increment_workflow_step(self, workflow_id: str):
+        self._workflow_steps[workflow_id] = self._workflow_steps.get(workflow_id, 0) + 1
+        if workflow_id not in self._workflow_start_times:
+            self._workflow_start_times[workflow_id] = time.time()
+    
+    def record_files_generated(self, workflow_id: str, count: int):
+        self._files_generated[workflow_id] = self._files_generated.get(workflow_id, 0) + count
+        if self._files_generated.get(workflow_id, 0) > self.max_files_generated:
+            return GuardDecision(
+                allowed=False,
+                reason=f"Workflow {workflow_id} exceeded max files ({self.max_files_generated})",
+                should_retry=False
+            )
+        return GuardDecision(allowed=True, reason="Files within limit")
+    
+    def get_workflow_status(self, workflow_id: str) -> Dict[str, Any]:
+        return {
+            'workflow_id': workflow_id,
+            'steps': self._workflow_steps.get(workflow_id, 0),
+            'max_steps': self.max_steps_per_workflow,
+            'files': self._files_generated.get(workflow_id, 0),
+            'max_files': self.max_files_generated,
+            'elapsed_time': time.time() - self._workflow_start_times.get(workflow_id, time.time()),
+            'max_time': self.max_execution_time_per_workflow
         }
 
 
