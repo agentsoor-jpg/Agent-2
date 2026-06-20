@@ -1,0 +1,67 @@
+version: "3.8"
+services:
+  orchestrator:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
+    restart: always
+    depends_on:
+      - openhands
+      - aider
+      - bolt
+      - replit
+    networks:
+      - agent-network
+    environment:
+      - ORCHESTRATOR_PORT=8000
+      - APP_ENV=production
+      - OPENHANDS_URL=http://openhands:3001
+      - AIDER_URL=http://aider:3002
+      - BOLT_URL=http://bolt:3003
+      - REPLIT_URL=http://replit:3004
+
+  openhands:
+    build:
+      context: ./agents/openhands
+      dockerfile: Dockerfile
+    ports:
+      - "3001:3001"
+    restart: always
+    networks:
+      - agent-network
+
+  aider:
+    build:
+      context: ./agents/aider
+      dockerfile: Dockerfile
+    ports:
+      - "3002:3002"
+    restart: always
+    networks:
+      - agent-network
+
+  bolt:
+    build:
+      context: ./agents/bolt
+      dockerfile: Dockerfile
+    ports:
+      - "3003:3003"
+    restart: always
+    networks:
+      - agent-network
+
+  replit:
+    build:
+      context: ./agents/replit
+      dockerfile: Dockerfile
+    ports:
+      - "3004:3004"
+    restart: always
+    networks:
+      - agent-network
+
+networks:
+  agent-network:
+    driver: bridge
