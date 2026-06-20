@@ -943,6 +943,8 @@ try:
     from core.goal_decomposer import goal_decomposer
     from core.planning_engine import planning_engine
     from core.learning_engine import learning_engine
+    from core.roadmap_generator import roadmap_generator
+    from core.repo_designer import repo_designer
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -1153,6 +1155,132 @@ async def meta_learning_reset():
         from core.learning_engine import learning_engine
         learning_engine.reset_learning_data()
         return {"success": True, "message": "Learning data reset"}
+    except Exception as e:
+        return {"error": str(e)}
+
+
+class RoadmapRequest(BaseModel):
+    goal: str
+    stack: Optional[List[str]] = None
+
+
+@app.post("/meta/roadmap")
+async def meta_roadmap(request: RoadmapRequest):
+    """
+    Generate a full project roadmap from a high-level goal.
+    Returns product breakdown, system components, architecture, and development phases.
+    
+    This endpoint does NOT execute - it only generates the blueprint.
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.roadmap_generator import roadmap_generator
+        roadmap = roadmap_generator.generate(request.goal, request.stack)
+        
+        return {
+            "goal": roadmap.goal,
+            "complexity": roadmap.complexity,
+            "architecture_type": roadmap.architecture_type,
+            "estimated_months": roadmap.estimated_months,
+            "recommended_stack": roadmap.recommended_stack,
+            "product_breakdown": [vars(f) if hasattr(f, "__dict__") else f for f in roadmap.product_breakdown],
+            "system_components": [vars(c) if hasattr(c, "__dict__") else c for c in roadmap.system_components],
+            "development_phases": roadmap.development_phases,
+            "milestones": [vars(m) if hasattr(m, "__dict__") else m for m in roadmap.milestones],
+            "markdown_summary": roadmap.to_markdown()
+        }
+    except Exception as e:
+        return {"error": str(e)}
+
+
+class BootstrapRequest(BaseModel):
+    goal: str
+    project_name: Optional[str] = "project"
+    stack: Optional[List[str]] = None
+    confirm: bool = False
+    overwrite: bool = False
+    dry_run: bool = True
+
+
+@app.post("/meta/bootstrap")
+async def meta_bootstrap(request: BootstrapRequest):
+    """
+    Generate roadmap AND create repository structure.
+    
+    SAFETY GATES:
+    - dry_run=True by default (preview only)
+    - confirm=True required to actually write files
+    - overwrite=True required to replace existing project
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.roadmap_generator import roadmap_generator
+        from core.repo_designer import repo_designer
+        
+        # Generate roadmap
+        roadmap = roadmap_generator.generate(request.goal, request.stack)
+        
+        # Generate repo structure
+        repo_structure = repo_designer.create_structure(roadmap, request.project_name)
+        
+        # Check for conflicts
+        conflicts = repo_designer.check_conflicts(request.project_name)
+        
+        # If dry_run or not confirmed, return preview only
+        if request.dry_run or not request.confirm:
+            return {
+                "dry_run": True,
+                "message": "Preview only. Set confirm=True and dry_run=False to write files.",
+                "roadmap": {
+                    "goal": roadmap.goal,
+                    "complexity": roadmap.complexity,
+                    "architecture_type": roadmap.architecture_type,
+                    "system_components": [vars(c) if hasattr(c, "__dict__") else c for c in roadmap.system_components],
+                    "development_phases": roadmap.development_phases
+                },
+                "repo_structure": {
+                    "total_folders": repo_structure.total_folders,
+                    "total_files": repo_structure.total_files,
+                    "folders_preview": repo_structure.folders[:20],
+                    "files_preview": [f["path"] for f in repo_structure.files[:20]]
+                },
+                "conflicts": conflicts if conflicts["folders"] else None,
+                "safety": {
+                    "confirm_required": True,
+                    "overwrite_required": bool(conflicts["folders"])
+                }
+            }
+        
+        # Actually write the structure
+        result = repo_designer.write_structure(
+            repo_structure,
+            dry_run=False,
+            overwrite=request.overwrite
+        )
+        
+        return {
+            "success": True,
+            "message": "Project scaffold created",
+            "roadmap": {
+                "goal": roadmap.goal,
+                "complexity": roadmap.complexity,
+                "system_components": len(roadmap.system_components),
+                "development_phases": len(roadmap.development_phases)
+            },
+            "repo_structure": {
+                "total_folders": repo_structure.total_folders,
+                "total_files": repo_structure.total_files,
+                "root": repo_structure.root
+            },
+            "written": result.get("written", []),
+            "workspace_path": f"/workspaces/{request.project_name}"
+        }
+    except ValueError as e:
+        return {"error": str(e), "limit_exceeded": True}
     except Exception as e:
         return {"error": str(e)}
 
