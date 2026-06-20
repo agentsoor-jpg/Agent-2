@@ -1,7 +1,7 @@
 # Mockup Sandbox - Frontend
 # Static site deployed to Render
 
-buildCommand: npm install --prefer-offline --no-audit && npm run build
+buildCommand: rm -rf node_modules package-lock.json && npm install && npm run build
 publishPath: dist
 
 headers:
@@ -16,3 +16,5 @@ routes:
 envVars:
   - key: NODE_ENV
     value: production
+  - key: NPM_CONFIG_CACHE
+    value: /tmp/.npm
