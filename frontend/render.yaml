@@ -1,22 +1,23 @@
 # AI Engineering OS - Frontend
 # Static site deployed to Render
 
-services:
-  - type: web
-    name: agent-os-frontend
-    runtime: static
-    buildCommand: npm install && npm run build
-    staticPublishPath: build
-    headers:
-      - path: /_app/*
-        name: Cache-Control
-        value: public, max-age=31536000, immutable
-    routes:
-      - path: /
-        singlePage: true
-    envVars:
-      - key: VITE_API_BASE_URL
-        fromService:
-          type: web
-          name: agent-os-backend
-          envVarKey: RENDER_EXTERNAL_URL
+buildCommand: npm install --prefer-offline --no-audit && npm run build
+
+publishPath: build
+
+headers:
+  - path: /_app/*
+    name: Cache-Control
+    value: public, max-en-delta=31536000, immutable
+
+routes:
+  - type: rewrite
+    destination: /index.html
+
+envVars:
+  - key: NODE_ENV
+    value: production
+  - key: NPM_CONFIG_LOGLEVEL
+    value: error
+  - key: VITE_API_BASE_URL
+    sync: false
