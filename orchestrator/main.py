@@ -940,6 +940,8 @@ async def api_templates_create(request: Request):
 
 try:
     from core.meta_agent import meta_agent, MetaAgentRequest, ExecutionMode
+    from core.goal_decomposer import goal_decomposer
+    from core.planning_engine import planning_engine
     META_AGENT_AVAILABLE = True
 except ImportError as e:
     META_AGENT_AVAILABLE = False
@@ -951,6 +953,52 @@ class MetaExecuteRequest(BaseModel):
     stack: Optional[str] = None
     constraints: Optional[Dict] = None
     mode: Optional[str] = "safe"
+    resume: Optional[bool] = True
+
+
+@app.post("/meta/plan")
+async def meta_plan(request: MetaExecuteRequest):
+    """
+    Generate a plan for a goal WITHOUT executing it.
+    Returns the decomposed structure for visualization.
+    """
+    if not META_AGENT_AVAILABLE:
+        return {"error": "Meta-Agent not available"}
+    
+    try:
+        from core.intent_engine import intent_engine
+        intent = intent_engine.analyze(request.goal, request.stack)
+        goal_size = planning_engine.detect_goal_size(request.goal, intent)
+        
+        if goal_size.value in ["large", "platform"]:
+            decomposed = goal_decomposer.decompose(request.goal, request.stack)
+            return {
+                "goal": request.goal,
+                "goal_size": goal_size.value,
+                "is_large_goal": True,
+                "components": [
+                    {"id": c.id, "name": c.name, "type": c.component_type.value}
+                    for c in decomposed.components
+                ],
+                "phases": [
+                    {"id": p.id, "name": p.name, "components": [c.id for c in p.components]}
+                    for p in decomposed.phases
+                ],
+                "total_tasks": decomposed.total_tasks,
+                "estimated_duration_minutes": decomposed.estimated_duration_minutes,
+                "recommendations": decomposed.recommendations
+            }
+        else:
+            plan = planning_engine.generate_plan(intent, request.goal)
+            return {
+                "goal": request.goal,
+                "goal_size": goal_size.value,
+                "is_large_goal": False,
+                "phases": [p.to_dict() for p in plan.phases] if hasattr(plan, 'phases') else [],
+                "total_tasks": plan.total_tasks if hasattr(plan, 'total_tasks') else 0
+            }
+    except Exception as e:
+        return {"error": str(e)}
 
 
 @app.post("/meta/execute")
@@ -1001,14 +1049,19 @@ async def meta_execute(request: MetaExecuteRequest):
         return {
             "workflow_id": result.workflow_id,
             "success": result.success,
+            "goal": result.goal,
+            "goal_size": result.goal_size,
             "intent": result.intent,
             "plan": result.plan,
+            "current_phase": result.current_phase,
+            "phases_summary": result.phases_summary,
             "subtask_results": result.subtask_results,
             "agent_assignments": result.agent_assignments,
             "quality_scores": result.quality_scores,
             "execution_summary": result.execution_summary,
             "errors": result.errors,
-            "execution_time": result.execution_time
+            "execution_time": result.execution_time,
+            "resumed": result.resumed
         }
     except Exception as e:
         return {"error": str(e), "workflow_id": None}

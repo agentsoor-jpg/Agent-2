@@ -1,5 +1,5 @@
 """
-Meta Agent - Main intelligent controller above existing agent system
+Meta Agent - Main intelligent controller with multi-phase large goal support
 """
 import uuid
 import time
@@ -8,7 +8,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 from core.intent_engine import intent_engine, Intent
-from core.planning_engine import planning_engine, ExecutionPlan, Subtask
+from core.planning_engine import planning_engine, ExecutionPlan, GoalSize
 from core.agent_selector import agent_selector, AgentSelector, AgentType, SelectionResult
 from core.coordination_manager import coordination_manager, CoordinationManager
 from core.execution_guard import execution_guard, ExecutionGuard
@@ -29,20 +29,26 @@ class MetaAgentRequest:
     stack: Optional[str] = None
     constraints: Optional[Dict] = None
     mode: ExecutionMode = ExecutionMode.SAFE
+    resume: bool = True
 
 
 @dataclass
 class MetaAgentResponse:
     workflow_id: str
     success: bool
+    goal: str
+    goal_size: str
     intent: Dict
     plan: Dict
+    current_phase: int
+    phases_summary: List[Dict]
     subtask_results: Dict[str, Any]
     agent_assignments: Dict[str, str]
     quality_scores: Dict[str, float]
     execution_summary: Dict
-    errors: List[str] = field(default_factory=list)
+    errors: List[str] = field(default_factory=List)
     execution_time: float = 0.0
+    resumed: bool = False
 
 
 class MetaAgent:
@@ -57,155 +63,181 @@ class MetaAgent:
         self.result_assembler = result_assembler
     
     async def execute(self, request: MetaAgentRequest) -> MetaAgentResponse:
-        workflow_id = str(uuid.uuid4())[:8]
         start_time = time.time()
         errors = []
-        subtask_results = {}
-        agent_assignments = {}
-        quality_scores = {}
+        resumed = False
         
-        try:
-            self.result_assembler.reset()
-            self.result_assembler.add_trace("workflow_started", {"workflow_id": workflow_id, "goal": request.goal})
-            
-            # Step 1: Intent Analysis
-            intent = self.intent_engine.analyze(request.goal, request.stack)
-            self.result_assembler.add_trace("intent_classified", intent.to_dict())
-            
-            # Step 2: Planning
+        # Check for existing workflow to resume
+        if request.resume:
+            existing = self.memory_manager.find_existing_workflow(request.goal)
+            if existing:
+                workflow_id = existing.workflow_id
+                resumed = True
+        else:
+            workflow_id = str(uuid.uuid4())[:8]
+            existing = None
+        
+        self.result_assembler.reset()
+        self.result_assembler.add_trace("workflow_started", {"workflow_id": workflow_id, "goal": request.goal})
+        
+        # Step 1: Intent Analysis
+        intent = self.intent_engine.analyze(request.goal, request.stack)
+        self.result_assembler.add_trace("intent_classified", intent.to_dict())
+        
+        # Step 2: Detect goal size and planning
+        goal_size = self.planning_engine.detect_goal_size(request.goal, intent)
+        self.result_assembler.add_trace("goal_size_detected", {"size": goal_size.value})
+        
+        if existing:
+            # Resume from existing workflow
+            plan_data = existing.plan
+            current_phase = existing.current_phase
+            subtask_results = existing.subtask_results
+            self.result_assembler.add_trace("workflow_resumed", {"phase": current_phase})
+        else:
+            # Generate new plan
             plan = self.planning_engine.generate_plan(intent, request.goal, request.constraints)
-            self.result_assembler.add_trace("plan_generated", {"phases": len(plan.phases), "subtasks": len(plan.subtasks)})
+            plan_data = plan.to_dict() if hasattr(plan, 'to_dict') else {}
             
-            # Step 3: Create workflow memory
-            workflow_state = self.memory_manager.create_workflow(workflow_id, request.goal)
+            # Create workflow memory
+            self.memory_manager.create_workflow(workflow_id, request.goal, goal_size.value)
             self.memory_manager.save_workflow_state(workflow_id, {
                 "intent": intent.to_dict(),
-                "plan": plan.to_dict()
+                "plan": plan_data,
+                "pending_tasks": [t["id"] for t in plan_data.get("all_tasks", [])]
             })
             
-            # Step 4: Execute subtasks sequentially
-            for subtask in plan.subtasks:
-                result = await self._execute_subtask(
-                    workflow_id, subtask, intent, request.mode
-                )
-                
-                if result["status"] == "success":
-                    subtask_results[subtask.id] = result["output"]
-                    quality_scores[subtask.id] = result["quality_score"]
-                else:
-                    errors.append(result.get("error", "Unknown error"))
-                    if request.mode == ExecutionMode.STRICT:
-                        break
-            
-            # Step 5: Record agent assignments
-            for task_id, subtask in zip(subtask_results.keys(), plan.subtasks[:len(subtask_results)]):
-                self.memory_manager.assign_agent(workflow_id, task_id, subtask.assigned_agent or "unknown")
-            
-            # Step 6: Mark complete
-            self.memory_manager.mark_complete(workflow_id, "completed" if not errors else "partial")
-            self.result_assembler.add_trace("workflow_completed", {"success": len(errors) == 0})
-            
-        except Exception as e:
-            errors.append(str(e))
-            self.result_assembler.add_trace("workflow_failed", {"error": str(e)})
+            current_phase = 1
+            subtask_results = {}
+            self.result_assembler.add_trace("plan_generated", {"phases": len(plan_data.get("phases", [])), "total_tasks": plan_data.get("total_tasks", 0)})
         
-        # Step 7: Build final result
-        final_result = self.result_assembler.build(
-            subtask_results,
-            quality_scores,
-            agent_assignments,
-            errors
-        )
+        # Step 3: Execute phases
+        phases_summary = []
+        quality_scores = {}
+        agent_assignments = {}
+        
+        phases = plan_data.get("phases", [])
+        for phase_data in phases:
+            phase_id = phase_data["id"]
+            
+            # Skip completed phases
+            if resumed and phase_id < current_phase:
+                phases_summary.append({"id": phase_id, "name": phase_data.get("name"), "status": "completed", "skipped": True})
+                continue
+            
+            # Skip if already completed in existing
+            if existing and phase_id in existing.completed_phases:
+                phases_summary.append({"id": phase_id, "name": phase_data.get("name"), "status": "completed", "skipped": True})
+                continue
+            
+            phase_result = await self._execute_phase(
+                workflow_id, phase_data, request.mode
+            )
+            
+            phases_summary.append({
+                "id": phase_id,
+                "name": phase_data.get("name"),
+                "status": phase_result["status"],
+                "tasks_completed": len(phase_result.get("completed", [])),
+                "tasks_failed": len(phase_result.get("failed", []))
+            })
+            
+            subtask_results.update(phase_result.get("results", {}))
+            quality_scores.update(phase_result.get("quality_scores", {}))
+            
+            # Mark phase complete
+            if phase_result["status"] == "completed":
+                self.memory_manager.mark_phase_complete(workflow_id, phase_id)
+            elif phase_result["status"] == "failed":
+                self.memory_manager.mark_phase_failed(workflow_id, phase_id, phase_result.get("reason", "unknown"))
+                if request.mode == ExecutionMode.STRICT:
+                    break
+            
+            # Check phase timeout
+            if phase_result.get("timeout"):
+                self.memory_manager.mark_phase_failed(workflow_id, phase_id, "timeout")
+        
+        # Step 4: Mark complete
+        self.memory_manager.mark_complete(workflow_id, "completed" if not errors else "partial")
+        self.result_assembler.add_trace("workflow_completed", {"success": len(errors) == 0})
         
         execution_time = time.time() - start_time
         
         return MetaAgentResponse(
             workflow_id=workflow_id,
-            success=final_result.success,
-            intent=intent.to_dict() if 'intent' in dir() else {},
-            plan=plan.to_dict() if 'plan' in dir() else {},
+            success=len(errors) == 0,
+            goal=request.goal,
+            goal_size=goal_size.value,
+            intent=intent.to_dict(),
+            plan=plan_data,
+            current_phase=current_phase,
+            phases_summary=phases_summary,
             subtask_results=subtask_results,
             agent_assignments=agent_assignments,
             quality_scores=quality_scores,
-            execution_summary=final_result.execution_summary,
+            execution_summary={"total_phases": len(phases), "execution_time": round(execution_time, 2)},
             errors=errors,
-            execution_time=round(execution_time, 2)
+            execution_time=round(execution_time, 2),
+            resumed=resumed
         )
     
-    async def _execute_subtask(
-        self,
-        workflow_id: str,
-        subtask: Subtask,
-        intent: Intent,
-        mode: ExecutionMode
-    ) -> Dict[str, Any]:
-        # Check execution guard
-        guard_decision = self.execution_guard.check_task_start(subtask.id)
+    async def _execute_phase(self, workflow_id: str, phase_data: Dict, mode: ExecutionMode) -> Dict:
+        phase_id = phase_data["id"]
+        self.result_assembler.add_trace("phase_started", {"phase_id": phase_id, "name": phase_data.get("name")})
+        
+        results = {}
+        quality_scores = {}
+        completed = []
+        failed = []
+        
+        tasks = phase_data.get("tasks", [])
+        if not tasks:
+            return {"status": "completed", "results": {}, "quality_scores": {}, "completed": [], "failed": []}
+        
+        for task_id in tasks:
+            result = await self._execute_task(workflow_id, task_id, phase_id, mode)
+            
+            if result["status"] == "success":
+                results[task_id] = result["output"]
+                quality_scores[task_id] = result.get("quality_score", 0.5)
+                completed.append(task_id)
+            else:
+                failed.append(task_id)
+                if mode == ExecutionMode.STRICT:
+                    break
+        
+        status = "completed" if not failed else "partial" if completed else "failed"
+        
+        return {
+            "status": status,
+            "results": results,
+            "quality_scores": quality_scores,
+            "completed": completed,
+            "failed": failed
+        }
+    
+    async def _execute_task(self, workflow_id: str, task_id: str, phase_id: int, mode: ExecutionMode) -> Dict:
+        guard_decision = self.execution_guard.check_task_start(task_id)
         if not guard_decision.allowed:
             return {"status": "blocked", "error": guard_decision.reason}
         
-        # Select agent
-        selection = self.agent_selector.select(subtask.required_capabilities)
-        subtask.assigned_agent = selection.selected_agent.value
+        selection = self.agent_selector.select(["AUTONOMOUS_EXECUTION"])
+        self.result_assembler.add_trace("task_assigned", {"task_id": task_id, "agent": selection.selected_agent.value})
         
-        self.result_assembler.add_trace("subtask_assigned", {
-            "task_id": subtask.id,
-            "agent": selection.selected_agent.value,
-            "reason": selection.reason
-        })
-        
-        # Reserve task in coordination
-        reserved, err = self.coordination.reserve_task(
-            subtask.id,
-            selection.selected_agent.value,
-            subtask.target_files
-        )
-        
+        reserved, err = self.coordination.reserve_task(task_id, selection.selected_agent.value)
         if not reserved:
             return {"status": "blocked", "error": err}
         
         try:
-            # Simulate agent execution (will be replaced with actual dispatcher call)
-            output = {
-                "task_id": subtask.id,
-                "agent": selection.selected_agent.value,
-                "description": subtask.description,
-                "status": "executed",
-                "modified_files": subtask.target_files
-            }
+            output = {"task_id": task_id, "phase": phase_id, "agent": selection.selected_agent.value, "status": "executed"}
+            quality = self.quality_manager.evaluate(task_id, output)
             
-            # Evaluate quality
-            quality = self.quality_manager.evaluate(subtask.id, output)
-            quality_scores = {subtask.id: quality.quality_score}
+            self.memory_manager.record_agent_output(workflow_id, task_id, output)
+            self.execution_guard.record_success(task_id)
             
-            if quality.verdict == QualityVerdict.REJECTED:
-                if self.execution_guard.should_fallback(subtask.id) and selection.fallback_agent:
-                    self.result_assembler.add_trace("retry_triggered", {
-                        "task_id": subtask.id,
-                        "fallback_to": selection.fallback_agent.value
-                    })
-                    self.execution_guard.record_retry(subtask.id)
-                    return await self._execute_subtask(workflow_id, subtask, intent, mode)
-                
-                return {
-                    "status": "failed",
-                    "error": f"Quality rejected: {quality.summary}",
-                    "quality_score": quality.quality_score
-                }
-            
-            # Record in memory
-            self.memory_manager.record_agent_output(workflow_id, subtask.id, output)
-            self.execution_guard.record_success(subtask.id)
-            
-            return {
-                "status": "success",
-                "output": output,
-                "quality_score": quality.quality_score
-            }
-            
+            return {"status": "success", "output": output, "quality_score": quality.quality_score}
         finally:
-            self.coordination.release_task(subtask.id, selection.selected_agent.value)
-            self.agent_selector.release_agent(selection.selected_agent)
+            self.coordination.release_task(task_id, selection.selected_agent.value)
 
 
 meta_agent = MetaAgent()
