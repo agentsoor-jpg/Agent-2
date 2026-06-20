@@ -7,6 +7,8 @@ services:
     ports:
       - "8000:8000"
     restart: always
+    env_file:
+      - .env
     depends_on:
       - openhands
       - aider
@@ -15,12 +17,21 @@ services:
     networks:
       - agent-network
     environment:
-      - ORCHESTRATOR_PORT=8000
-      - APP_ENV=production
-      - OPENHANDS_URL=http://openhands:3001
-      - AIDER_URL=http://aider:3002
-      - BOLT_URL=http://bolt:3003
-      - REPLIT_URL=http://replit:3004
+      - ORCHESTRATOR_PORT=${ORCHESTRATOR_PORT:-8000}
+      - APP_ENV=${APP_ENV:-production}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - DATABASE_URL=${DATABASE_URL:-sqlite:///aios.db}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
+      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
+      - GROQ_API_KEY=${GROQ_API_KEY}
+      - UPSTASH_REDIS_REST_URL=${UPSTASH_REDIS_REST_URL}
+      - UPSTASH_REDIS_REST_TOKEN=${UPSTASH_REDIS_REST_TOKEN}
+      - OPENHANDS_URL=${OPENHANDS_URL:-http://openhands:3001}
+      - AIDER_URL=${AIDER_URL:-http://aider:3002}
+      - BOLT_URL=${BOLT_URL:-http://bolt:3003}
+      - REPLIT_URL=${REPLIT_URL:-http://replit:3004}
 
   openhands:
     build:

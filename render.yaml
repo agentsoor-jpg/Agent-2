@@ -4,6 +4,7 @@ services:
     env: docker
     plan: free
     dockerfilePath: ./Dockerfile
+    region: oregon
     envVars:
       - key: OPENAI_API_KEY
         sync: false
@@ -15,10 +16,16 @@ services:
         sync: false
       - key: GROQ_API_KEY
         sync: false
-      - key: REDIS_URL
-        value: redis://localhost:6379
+      - key: UPSTASH_REDIS_REST_URL
+        sync: false
+      - key: UPSTASH_REDIS_REST_TOKEN
+        sync: false
       - key: DATABASE_URL
         value: sqlite:///aios.db
+      - key: ORCHESTRATOR_PORT
+        value: "8000"
+      - key: PORT
+        value: "8000"
       - key: APP_ENV
         value: production
       - key: LOG_LEVEL

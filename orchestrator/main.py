@@ -1712,7 +1712,7 @@ async def v7_security_headers(request, call_next):
 if __name__ == "__main__":
     import uvicorn
 
-    port      = int(os.environ.get("ORCHESTRATOR_PORT", 8000))
+    port      = int(os.environ.get("PORT", os.environ.get("ORCHESTRATOR_PORT", 8000)))
     log_level = LOG_LEVEL.lower()
 
     configured_keys = [k for k, v in {
