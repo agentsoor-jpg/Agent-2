@@ -6,6 +6,8 @@ services:
     dockerfilePath: ./Dockerfile
     region: oregon
     numInstances: 1
+    buildCommand: "true"
+    startCommand: ""
     envVars:
       - key: OPENAI_API_KEY
         sync: false
