@@ -5,6 +5,7 @@ services:
     plan: free
     dockerfilePath: ./Dockerfile
     region: oregon
+    numInstances: 1
     envVars:
       - key: OPENAI_API_KEY
         sync: false
@@ -30,3 +31,7 @@ services:
         value: production
       - key: LOG_LEVEL
         value: INFO
+      - key: NPM_CONFIG_AUDIT
+        value: "false"
+      - key: NPM_CONFIG_FUND
+        value: "false"
