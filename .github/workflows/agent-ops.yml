@@ -22,6 +22,7 @@ jobs:
       - name: Checkout target branch
         uses: actions/checkout@v4
         with:
+          token: ${{ secrets.AGENT_TOKEN }}
           persist-credentials: false
           ref: ${{ github.event.inputs.branch }}
 
@@ -64,14 +65,12 @@ jobs:
                 echo "Please provide path to edit via input 'path'"
                 exit 1
               fi
-              # simple automated edit: append a timestamped comment
               echo "# automated edit at $(date -u)" >> "$PATH_IN"
               git add "$PATH_IN"
               if git diff --staged --quiet; then
                 echo "No changes to commit"
               else
                 git commit -m "Automated edit by Agent workflow"
-                # push using token from secrets; keep token out of logs
                 git push "https://x-access-token:${AGENT_TOKEN}@github.com/${REPO}.git" HEAD:${{ github.event.inputs.branch }}
               fi
               ;;
