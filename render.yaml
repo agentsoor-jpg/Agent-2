@@ -1,37 +1,37 @@
+# Render YAML for deploying 5 services (skeleton)
+# Replace service names, region, and instance types as needed.
 services:
-  - type: web
-    name: ai-engineering-os
-    env: docker
-    plan: free
-    dockerfilePath: ./Dockerfile
-    region: oregon
-    numInstances: 1
-    envVars:
-      - key: OPENAI_API_KEY
-        sync: false
-      - key: ANTHROPIC_API_KEY
-        sync: false
-      - key: GOOGLE_API_KEY
-        sync: false
-      - key: DEEPSEEK_API_KEY
-        sync: false
-      - key: GROQ_API_KEY
-        sync: false
-      - key: UPSTASH_REDIS_REST_URL
-        sync: false
-      - key: UPSTASH_REDIS_REST_TOKEN
-        sync: false
-      - key: DATABASE_URL
-        value: sqlite:///aios.db
-      - key: ORCHESTRATOR_PORT
-        value: "8000"
-      - key: PORT
-        value: "8000"
-      - key: APP_ENV
-        value: production
-      - key: LOG_LEVEL
-        value: INFO
-      - key: NPM_CONFIG_AUDIT
-        value: "false"
-      - key: NPM_CONFIG_FUND
-        value: "false"
+  orchestrator:
+    type: web
+    name: orchestrator
+    env:
+      - key: OPENHANDS_URL
+        value: "${OPENHANDS_URL}"
+      - key: REDIS_URL
+        value: "${REDIS_URL}"
+      - key: AGENT_TOKEN
+        from_secret: AGENT_TOKEN
+  planner:
+    type: web
+    name: planner
+    env:
+      - key: OPENHANDS_URL
+        value: "${OPENHANDS_URL}"
+  verifier:
+    type: web
+    name: verifier
+    env:
+      - key: OPENHANDS_URL
+        value: "${OPENHANDS_URL}"
+  frontend:
+    type: web
+    name: frontend
+    env:
+      - key: OPENHANDS_URL
+        value: "${OPENHANDS_URL}"
+  worker:
+    type: background
+    name: worker
+    env:
+      - key: REDIS_URL
+        value: "${REDIS_URL}"

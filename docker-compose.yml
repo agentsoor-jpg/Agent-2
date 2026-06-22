@@ -1,79 +1,38 @@
-version: "3.8"
+version: '3.8'
 services:
-  orchestrator:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  redis:
+    image: redis:7
+    restart: unless-stopped
     ports:
-      - "8000:8000"
-    restart: always
-    env_file:
-      - .env
-    depends_on:
-      - openhands
-      - aider
-      - bolt
-      - replit
-    networks:
-      - agent-network
+      - "6379:6379"
+  postgres:
+    image: postgres:15
     environment:
-      - ORCHESTRATOR_PORT=${ORCHESTRATOR_PORT:-8000}
-      - APP_ENV=${APP_ENV:-production}
-      - LOG_LEVEL=${LOG_LEVEL:-INFO}
-      - DATABASE_URL=${DATABASE_URL:-sqlite:///aios.db}
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
-      - ANTHROPIC_API_KEY=${ANTHROPIC_API_KEY}
-      - GOOGLE_API_KEY=${GOOGLE_API_KEY}
-      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY}
-      - GROQ_API_KEY=${GROQ_API_KEY}
-      - UPSTASH_REDIS_REST_URL=${UPSTASH_REDIS_REST_URL}
-      - UPSTASH_REDIS_REST_TOKEN=${UPSTASH_REDIS_REST_TOKEN}
-      - OPENHANDS_URL=${OPENHANDS_URL:-http://openhands:3001}
-      - AIDER_URL=${AIDER_URL:-http://aider:3002}
-      - BOLT_URL=${BOLT_URL:-http://bolt:3003}
-      - REPLIT_URL=${REPLIT_URL:-http://replit:3004}
-      - GEMINI_API_KEY=${GEMINI_API_KEY}
-
-  openhands:
-    build:
-      context: ./agents/openhands
-      dockerfile: Dockerfile
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: agentdb
     ports:
-      - "3001:3001"
-    restart: always
-    networks:
-      - agent-network
+      - "5432:5432"
 
-  aider:
-    build:
-      context: ./agents/aider
-      dockerfile: Dockerfile
-    ports:
-      - "3002:3002"
-    restart: always
-    networks:
-      - agent-network
+  orchestrator:
+    build: .
+    environment:
+      - REDIS_URL=${REDIS_URL}
+      - OPENHANDS_URL=${OPENHANDS_URL}
+      - AGENT_TOKEN=${AGENT_TOKEN}
+      - DATABASE_URL=${DATABASE_URL}
+    depends_on:
+      - redis
+      - postgres
 
-  bolt:
-    build:
-      context: ./agents/bolt
-      dockerfile: Dockerfile
-    ports:
-      - "3003:3003"
-    restart: always
-    networks:
-      - agent-network
+  planner:
+    image: alpine
+    environment:
+      - SERVICE_URL=${PLANNER_URL}
 
-  replit:
-    build:
-      context: ./agents/replit
-      dockerfile: Dockerfile
-    ports:
-      - "3004:3004"
-    restart: always
-    networks:
-      - agent-network
+  verifier:
+    image: alpine
+    environment:
+      - SERVICE_URL=${VERIFIER_URL}
 
-networks:
-  agent-network:
-    driver: bridge
+# Notes: Use external URLs by setting the env vars (e.g., PLANNER_URL=http://planner.example.com)

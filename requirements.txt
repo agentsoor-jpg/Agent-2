@@ -1,9 +1,6 @@
-fastapi
-uvicorn[standard]
-pydantic
-httpx
-python-dotenv
-pyyaml
+requests
+redis
 loguru
-aiofiles
-python-multipart
+pytest
+chromadb
+psycopg2-binary
