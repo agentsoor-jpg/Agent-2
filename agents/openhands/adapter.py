@@ -14,7 +14,7 @@ class OpenHandsAdapter(BaseAgent):
     def __init__(self):
         super().__init__(
             agent_id="openhands",
-            endpoint="http://localhost:3001",
+            endpoint=os.getenv("OPENHANDS_URL") or os.getenv("OPENHANDS_ENDPOINT", "http://openhands:3001"),
             capabilities=["AUTONOMOUS_EXECUTION", "CODE_REVIEW", "DEBUGGING"],
         )
 

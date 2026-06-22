@@ -32,6 +32,7 @@ services:
       - AIDER_URL=${AIDER_URL:-http://aider:3002}
       - BOLT_URL=${BOLT_URL:-http://bolt:3003}
       - REPLIT_URL=${REPLIT_URL:-http://replit:3004}
+      - GEMINI_API_KEY=${GEMINI_API_KEY}
 
   openhands:
     build:

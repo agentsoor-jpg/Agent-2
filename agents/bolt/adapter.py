@@ -13,7 +13,7 @@ class BoltAdapter(BaseAgent):
     def __init__(self):
         super().__init__(
             agent_id="bolt",
-            endpoint="http://localhost:3003",
+            endpoint=os.getenv("BOLT_URL") or os.getenv("BOLT_ENDPOINT", "http://bolt:3003"),
             capabilities=["APP_GENERATION", "UI_SCAFFOLDING", "PROTOTYPING"],
         )
 

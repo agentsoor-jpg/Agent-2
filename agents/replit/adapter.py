@@ -13,7 +13,7 @@ class ReplitAdapter(BaseAgent):
     def __init__(self):
         super().__init__(
             agent_id="replit",
-            endpoint="http://localhost:3004",
+            endpoint=os.getenv("REPLIT_URL") or os.getenv("REPLIT_ENDPOINT", "http://replit:3004"),
             capabilities=["RUNTIME_EXECUTION", "TESTING", "VERIFICATION"],
         )
 

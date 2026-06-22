@@ -13,7 +13,7 @@ class AiderAdapter(BaseAgent):
     def __init__(self):
         super().__init__(
             agent_id="aider",
-            endpoint="http://localhost:3002",
+            endpoint=os.getenv("AIDER_URL") or os.getenv("AIDER_ENDPOINT", "http://aider:3002"),
             capabilities=["PRECISION_EDITING", "REFACTORING", "BUG_FIXING"],
         )
 
