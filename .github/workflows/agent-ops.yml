@@ -1,0 +1,83 @@
+name: Agent operations
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: 'Branch to operate on'
+        required: true
+        default: 'main'
+      action:
+        description: 'Action to perform (list | read-file | apply-changes)'
+        required: true
+        default: 'list'
+      path:
+        description: 'Path (for read-file/apply-changes)'
+        required: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout target branch
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.inputs.branch }}
+
+      - name: Configure git
+        run: |
+          git config user.name "agent-automation"
+          git config user.email "actions@github.com"
+
+      - name: Perform action
+        env:
+          AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ACTION="${{ github.event.inputs.action }}"
+          PATH_IN="${{ github.event.inputs.path }}"
+
+          case "$ACTION" in
+            list)
+              echo "Listing features/copilot/plans:"
+              if [ -d "features/copilot/plans" ]; then
+                ls -la features/copilot/plans
+              else
+                echo "No such path or empty"
+              fi
+              ;;
+
+            read-file)
+              if [ -z "$PATH_IN" ]; then
+                echo "Please provide path via input 'path'"
+                exit 1
+              fi
+              echo "=== FILE START ==="
+              sed -n '1,400p' "$PATH_IN" || echo "Cannot read file"
+              echo "=== FILE END ==="
+              ;;
+
+            apply-changes)
+              if [ -z "$PATH_IN" ]; then
+                echo "Please provide path to edit via input 'path'"
+                exit 1
+              fi
+              # simple automated edit: append a timestamped comment
+              echo "# automated edit at $(date -u)" >> "$PATH_IN"
+              git add "$PATH_IN"
+              if git diff --staged --quiet; then
+                echo "No changes to commit"
+              else
+                git commit -m "Automated edit by Agent workflow"
+                # push using token from secrets; keep token out of logs
+                git push "https://x-access-token:${AGENT_TOKEN}@github.com/${REPO}.git" HEAD:${{ github.event.inputs.branch }}
+              fi
+              ;;
+
+            *)
+              echo "Unknown action: $ACTION"
+              exit 2
+              ;;
+          esac
