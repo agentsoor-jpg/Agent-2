@@ -5,6 +5,9 @@ services:
     restart: unless-stopped
     ports:
       - "6379:6379"
+    environment:
+      - REDIS_BIND=0.0.0.0
+
   postgres:
     image: postgres:15
     environment:
@@ -16,23 +19,41 @@ services:
 
   orchestrator:
     build: .
+    command: python orchestrator/app.py
     environment:
       - REDIS_URL=${REDIS_URL}
       - OPENHANDS_URL=${OPENHANDS_URL}
       - AGENT_TOKEN=${AGENT_TOKEN}
       - DATABASE_URL=${DATABASE_URL}
+      - ORCHESTRATOR_PORT=3001
     depends_on:
       - redis
       - postgres
+    ports:
+      - "3001:3001"
 
   planner:
-    image: alpine
+    build: .
+    command: python agents/planner/app.py
     environment:
-      - SERVICE_URL=${PLANNER_URL}
+      - REDIS_URL=${REDIS_URL}
+      - PLANNER_PORT=4001
+    ports:
+      - "4001:4001"
 
   verifier:
-    image: alpine
+    build: .
+    command: python agents/verifier/app.py
     environment:
-      - SERVICE_URL=${VERIFIER_URL}
+      - REDIS_URL=${REDIS_URL}
+      - VERIFIER_PORT=4002
+    ports:
+      - "4002:4002"
 
-# Notes: Use external URLs by setting the env vars (e.g., PLANNER_URL=http://planner.example.com)
+  frontend:
+    build: .
+    command: python -m http.server 8080 --directory frontend
+    ports:
+      - "8080:8080"
+
+# Notes: to use external services, set the environment variables to URLs instead of using these local containers.

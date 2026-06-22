@@ -1,0 +1,39 @@
+<!doctype html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <title>Agent Frontend</title>
+    <style>
+      body { font-family: Arial, sans-serif; margin: 16px }
+      #log { width: 100%; height: 300px; border: 1px solid #ccc; padding: 8px; overflow: auto; background:#111;color:#0f0 }
+      #terminal { width: 100%; height: 200px; border: 1px solid #ccc; padding: 8px; background:#000; color:#0f0; font-family: monospace; overflow:auto }
+    </style>
+  </head>
+  <body>
+    <h1>Agent Frontend</h1>
+    <div id="log"></div>
+    <h2>Terminal</h2>
+    <div id="terminal"></div>
+
+    <script src="/sse.js"></script>
+    <script>
+      const log = document.getElementById('log')
+      const term = document.getElementById('terminal')
+      const s = new EventSource('/sse')
+      s.onmessage = (e) => {
+        const p = document.createElement('div')
+        p.textContent = `[${new Date().toISOString()}] ${e.data}`
+        log.appendChild(p)
+        log.scrollTop = log.scrollHeight
+        // also echo to terminal
+        term.textContent += '\n' + e.data
+        term.scrollTop = term.scrollHeight
+      }
+      s.onerror = () => {
+        const p = document.createElement('div')
+        p.textContent = 'SSE connection lost. Will retry...'
+        log.appendChild(p)
+      }
+    </script>
+  </body>
+</html>

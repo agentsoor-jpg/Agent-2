@@ -1,6 +1,8 @@
+flask
 requests
 redis
 loguru
 pytest
 chromadb
 psycopg2-binary
+tenacity
