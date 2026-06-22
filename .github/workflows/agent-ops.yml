@@ -1,82 +1,62 @@
-name: Agent operations
+name: Agent Ops
 
 on:
   workflow_dispatch:
     inputs:
       branch:
-        description: 'Branch to operate on'
+        description: 'الفرع الهدف للعمليات (مثال: main)'
         required: true
         default: 'main'
-      action:
-        description: 'Action to perform (list | read-file | apply-changes)'
-        required: true
-        default: 'list'
-      path:
-        description: 'Path (for read-file/apply-changes)'
-        required: false
+
+permissions:
+  contents: write
 
 jobs:
-  run:
+  agent-ops:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout target branch
         uses: actions/checkout@v4
         with:
-          token: ${{ secrets.AGENT_TOKEN }}
           persist-credentials: false
           ref: ${{ github.event.inputs.branch }}
+          token: ${{ secrets.AGENT_TOKEN }}
+          submodules: 'false'
+          fetch-depth: 0
 
-      - name: Configure git
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies (if present)
         run: |
-          git config user.name "agent-automation"
-          git config user.email "actions@github.com"
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
 
-      - name: Perform action
+      - name: Optional: Run tests (if tests exist)
+        run: |
+          if [ -f pytest.ini ] || [ -d tests ]; then
+            pytest -q || true
+          fi
+
+      - name: Make example change (safe / optional)
+        run: |
+          # هذه خطوة اختيارية توضح كيفية عمل commit و push.
+          # تعدل/تُنشئ ملفًا بسيطًا لتوثيق وقت تشغيل الـ workflow.
+          # إن لم تكن تريد أي تعديل احذف هذا القسم بالكامل.
+          mkdir -p .github/workflows
+          echo "workflow run at $(date -u)" > .github/workflows/.last_run
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .github/workflows/.last_run
+          git commit -m "chore: update last run timestamp [skip ci]" || echo "No changes to commit"
+
+      - name: Push changes (uses AGENT_TOKEN from secrets)
+        if: success()
         env:
           AGENT_TOKEN: ${{ secrets.AGENT_TOKEN }}
-          REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          ACTION="${{ github.event.inputs.action }}"
-          PATH_IN="${{ github.event.inputs.path }}"
-
-          case "$ACTION" in
-            list)
-              echo "Listing features/copilot/plans:"
-              if [ -d "features/copilot/plans" ]; then
-                ls -la features/copilot/plans
-              else
-                echo "No such path or empty"
-              fi
-              ;;
-
-            read-file)
-              if [ -z "$PATH_IN" ]; then
-                echo "Please provide path via input 'path'"
-                exit 1
-              fi
-              echo "=== FILE START ==="
-              sed -n '1,400p' "$PATH_IN" || echo "Cannot read file"
-              echo "=== FILE END ==="
-              ;;
-
-            apply-changes)
-              if [ -z "$PATH_IN" ]; then
-                echo "Please provide path to edit via input 'path'"
-                exit 1
-              fi
-              echo "# automated edit at $(date -u)" >> "$PATH_IN"
-              git add "$PATH_IN"
-              if git diff --staged --quiet; then
-                echo "No changes to commit"
-              else
-                git commit -m "Automated edit by Agent workflow"
-                git push "https://x-access-token:${AGENT_TOKEN}@github.com/${REPO}.git" HEAD:${{ github.event.inputs.branch }}
-              fi
-              ;;
-
-            *)
-              echo "Unknown action: $ACTION"
-              exit 2
-              ;;
-          esac
+          # تأكد من وضع remote آمن باستخدام التوكن (المتغير مخفي في الـ logs)
+          git remote set-url origin https://x-access-token:${AGENT_TOKEN}@github.com/${{ github.repository }}.git
+          git push origin ${{ github.event.inputs.branch }}
