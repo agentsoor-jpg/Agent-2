@@ -6,8 +6,8 @@ from threading import Thread
 from flask import Flask, request, Response, jsonify, send_from_directory
 from loguru import logger
 import redis
-from workflow_engine import WorkflowEngine
-from router import Router
+from orchestrator.workflow_engine import WorkflowEngine
+from orchestrator.router import Router
 from infra.redis_pubsub import RedisPubSub
 
 app = Flask(__name__, static_folder='../frontend', static_url_path='/')
