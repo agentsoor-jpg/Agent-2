@@ -1,13 +1,11 @@
-# constraints.txt - updated pins to resolve opentelemetry conflicts
-# Choose opentelemetry-api >= the minimum required by openhands-ai (>=1.33.1).
-opentelemetry-api==1.33.1
-opentelemetry-sdk==1.33.1
-opentelemetry-exporter-otlp==1.33.1
+# constraints.txt - revised to satisfy openhands-ai and lmnr requirements
+# Allow opentelemetry API family at least 1.39.x because lmnr requires >=1.39.0.
+opentelemetry-api>=1.39.0,<2.0.0
+opentelemetry-sdk>=1.39.0,<2.0.0
+opentelemetry-exporter-otlp>=1.39.0,<2.0.0
 
-# lmnr in your logs required semantic-conventions 0.60b1 — keep instrumentation family aligned.
+# lmnr in logs required semantic-conventions 0.60b1; keep instrumentation family aligned to 0.60b1
 opentelemetry-semantic-conventions==0.60b1
 opentelemetry-instrumentation==0.60b1
 opentelemetry-instrumentation-requests==0.60b1
 opentelemetry-instrumentation-urllib==0.60b1
-
-# If further conflicts appear, we'll add more pins (e.g. opentelemetry-instrumentation-<pkg>).
