@@ -18,7 +18,6 @@ WORKDIR /app
 RUN pip install --upgrade pip setuptools wheel
 
 # Copy constraints file into image
-# (we will create agents/openhands/constraints.txt locally)
 COPY constraints.txt /tmp/constraints.txt
 
 # Clone the OpenHands source into /tmp/openhands
@@ -27,8 +26,7 @@ RUN git clone --depth 1 --branch ${OPENHANDS_REF} ${OPENHANDS_REPO} /tmp/openhan
 
 # Install OpenHands from source using constraints to force consistent opentelemetry versions
 WORKDIR /tmp/openhands
-# Use --constraint to apply constraints and --prefer-binary to reduce build time where possible
-RUN pip install --no-cache-dir --upgrade pip && \
+RUN pip install --upgrade pip setuptools wheel && \
     pip install --no-cache-dir --constraint /tmp/constraints.txt --prefer-binary -e .
 
 # Ensure a runtime server is available (uvicorn fallback)
