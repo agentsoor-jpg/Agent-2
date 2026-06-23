@@ -280,7 +280,7 @@ class SmartRollback:
         
         rollback_record = {
             "id": rollback_id,
-            "checkpoint_id": checkpoint_id,
+            "checkpoint_id": agent_checkpoint.get("id", ""),
             "agent_id": agent_id,
             "project_id": project_id,
             "restored_files": restored_files,
@@ -326,7 +326,7 @@ class SmartRollback:
         modified = [f for f in files_after if f in files_before]
         
         return {
-            "checkpoint_id": checkpoint_id,
+            "checkpoint_id": agent_checkpoint.get("id", ""),
             "agent_id": checkpoint.get("agent_id"),
             "task_id": checkpoint.get("task_id"),
             "outcome": checkpoint.get("outcome"),

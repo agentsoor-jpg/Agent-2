@@ -1,37 +1,166 @@
-# Render YAML for deploying 5 services (skeleton)
-# Replace service names, region, and instance types as needed.
+# Render.com deployment configuration for AI Engineering OS
+# Docs: https://render.com/docs/blueprint-spec
+
 services:
-  orchestrator:
-    type: web
-    name: orchestrator
-    env:
-      - key: OPENHANDS_URL
-        value: "${OPENHANDS_URL}"
+  # ──────────────────────────────────────────────
+  #  Orchestrator — FastAPI web service
+  # ──────────────────────────────────────────────
+  - type: web
+    name: ai-orchestrator
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    startCommand: python orchestrator/app.py
+    buildCommand: pip install -r requirements.txt
+    envVars:
       - key: REDIS_URL
-        value: "${REDIS_URL}"
+        fromDatabase:
+          name: ai-redis
+          property: connectionString
+      - key: OPENHANDS_URL
+        value: http://ai-agent-openhands:3001
+      - key: AIDER_URL
+        value: http://ai-agent-aider:3002
+      - key: BOLT_URL
+        value: http://ai-agent-bolt:3003
+      - key: REPLIT_URL
+        value: http://ai-agent-replit:3004
       - key: AGENT_TOKEN
-        from_secret: AGENT_TOKEN
-  planner:
-    type: web
-    name: planner
-    env:
-      - key: OPENHANDS_URL
-        value: "${OPENHANDS_URL}"
-  verifier:
-    type: web
-    name: verifier
-    env:
-      - key: OPENHANDS_URL
-        value: "${OPENHANDS_URL}"
-  frontend:
-    type: web
-    name: frontend
-    env:
-      - key: OPENHANDS_URL
-        value: "${OPENHANDS_URL}"
-  worker:
-    type: background
-    name: worker
-    env:
+        sync: false
+      - key: APP_ENV
+        value: production
+      - key: ORCHESTRATOR_PORT
+        value: "8000"
+      - key: DATABASE_URL
+        sync: false
+      - key: OPENAI_API_KEY
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+      - key: GITHUB_TOKEN
+        sync: false
+
+  # ──────────────────────────────────────────────
+  #  Agent 1 — OpenHands
+  # ──────────────────────────────────────────────
+  - type: web
+    name: ai-agent-openhands
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    startCommand: python agents/openhands/app.py
+    buildCommand: pip install -r requirements.txt
+    envVars:
       - key: REDIS_URL
-        value: "${REDIS_URL}"
+        fromDatabase:
+          name: ai-redis
+          property: connectionString
+      - key: AGENT_NAME
+        value: openhands
+      - key: AGENT_PORT
+        value: "3001"
+      - key: AGENT_TOKEN
+        sync: false
+      - key: APP_ENV
+        value: production
+
+  # ──────────────────────────────────────────────
+  #  Agent 2 — Aider
+  # ──────────────────────────────────────────────
+  - type: web
+    name: ai-agent-aider
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    startCommand: python agents/aider/app.py
+    buildCommand: pip install -r requirements.txt
+    envVars:
+      - key: REDIS_URL
+        fromDatabase:
+          name: ai-redis
+          property: connectionString
+      - key: AGENT_NAME
+        value: aider
+      - key: AGENT_PORT
+        value: "3002"
+      - key: AGENT_TOKEN
+        sync: false
+      - key: APP_ENV
+        value: production
+
+  # ──────────────────────────────────────────────
+  #  Agent 3 — Bolt
+  # ──────────────────────────────────────────────
+  - type: web
+    name: ai-agent-bolt
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    startCommand: python agents/bolt/app.py
+    buildCommand: pip install -r requirements.txt
+    envVars:
+      - key: REDIS_URL
+        fromDatabase:
+          name: ai-redis
+          property: connectionString
+      - key: AGENT_NAME
+        value: bolt
+      - key: AGENT_PORT
+        value: "3003"
+      - key: AGENT_TOKEN
+        sync: false
+      - key: APP_ENV
+        value: production
+
+  # ──────────────────────────────────────────────
+  #  Agent 4 — Replit
+  # ──────────────────────────────────────────────
+  - type: web
+    name: ai-agent-replit
+    runtime: docker
+    plan: starter
+    region: oregon
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeploy: true
+    startCommand: python agents/replit/app.py
+    buildCommand: pip install -r requirements.txt
+    envVars:
+      - key: REDIS_URL
+        fromDatabase:
+          name: ai-redis
+          property: connectionString
+      - key: AGENT_NAME
+        value: replit
+      - key: AGENT_PORT
+        value: "3004"
+      - key: AGENT_TOKEN
+        sync: false
+      - key: APP_ENV
+        value: production
+
+# ──────────────────────────────────────────────
+#  Redis — key-value store for events & snapshots
+# ──────────────────────────────────────────────
+databases:
+  - name: ai-redis
+    plan: starter
+    region: oregon
+    ipAllowList: []

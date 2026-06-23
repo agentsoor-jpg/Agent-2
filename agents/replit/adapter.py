@@ -2,6 +2,7 @@
 Responsibilities: running commands, tests, verifying code, previewing apps.
 NEVER generates or edits code — only executes.
 """
+import os
 import httpx
 import time
 from agents.base_agent import BaseAgent

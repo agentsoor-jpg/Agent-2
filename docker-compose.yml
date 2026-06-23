@@ -1,59 +1,131 @@
-version: '3.8'
+version: "3.8"
+
 services:
+  # ──────────────────────────────────────────────
+  #  Redis — pub/sub event bus + snapshot storage
+  # ──────────────────────────────────────────────
   redis:
-    image: redis:7
-    restart: unless-stopped
+    image: redis:7-alpine
     ports:
       - "6379:6379"
-    environment:
-      - REDIS_BIND=0.0.0.0
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes --maxmemory 256mb --maxmemory-policy allkeys-lru
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
 
-  postgres:
-    image: postgres:15
-    environment:
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: postgres
-      POSTGRES_DB: agentdb
-    ports:
-      - "5432:5432"
-
+  # ──────────────────────────────────────────────
+  #  Orchestrator — FastAPI main entry point
+  # ──────────────────────────────────────────────
   orchestrator:
-    build: .
-    command: python orchestrator/app.py
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "8000:8000"
     environment:
-      - REDIS_URL=${REDIS_URL}
-      - OPENHANDS_URL=${OPENHANDS_URL}
-      - AGENT_TOKEN=${AGENT_TOKEN}
-      - DATABASE_URL=${DATABASE_URL}
-      - ORCHESTRATOR_PORT=3001
+      - REDIS_URL=redis://redis:6379/0
+      - OPENHANDS_URL=http://agent-openhands:3001
+      - AIDER_URL=http://agent-aider:3002
+      - BOLT_URL=http://agent-bolt:3003
+      - REPLIT_URL=http://agent-replit:3004
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - DATABASE_URL=${DATABASE_URL:-}
+      - APP_ENV=production
+      - ORCHESTRATOR_PORT=8000
     depends_on:
-      - redis
-      - postgres
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "orchestrator/app.py"]
+
+  # ──────────────────────────────────────────────
+  #  Agent 1 — OpenHands (port 3001)
+  # ──────────────────────────────────────────────
+  agent-openhands:
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
       - "3001:3001"
-
-  planner:
-    build: .
-    command: python agents/planner/app.py
     environment:
-      - REDIS_URL=${REDIS_URL}
-      - PLANNER_PORT=4001
-    ports:
-      - "4001:4001"
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - AGENT_NAME=openhands
+      - AGENT_PORT=3001
+      - APP_ENV=production
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "agents/openhands/app.py"]
 
-  verifier:
-    build: .
-    command: python agents/verifier/app.py
+  # ──────────────────────────────────────────────
+  #  Agent 2 — Aider (port 3002)
+  # ──────────────────────────────────────────────
+  agent-aider:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3002:3002"
     environment:
-      - REDIS_URL=${REDIS_URL}
-      - VERIFIER_PORT=4002
-    ports:
-      - "4002:4002"
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - AGENT_NAME=aider
+      - AGENT_PORT=3002
+      - APP_ENV=production
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "agents/aider/app.py"]
 
-  frontend:
-    build: .
-    command: python -m http.server 8080 --directory frontend
+  # ──────────────────────────────────────────────
+  #  Agent 3 — Bolt (port 3003)
+  # ──────────────────────────────────────────────
+  agent-bolt:
+    build:
+      context: .
+      dockerfile: Dockerfile
     ports:
-      - "8080:8080"
+      - "3003:3003"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - AGENT_NAME=bolt
+      - AGENT_PORT=3003
+      - APP_ENV=production
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "agents/bolt/app.py"]
 
-# Notes: to use external services, set the environment variables to URLs instead of using these local containers.
+  # ──────────────────────────────────────────────
+  #  Agent 4 — Replit (port 3004)
+  # ──────────────────────────────────────────────
+  agent-replit:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    ports:
+      - "3004:3004"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - AGENT_NAME=replit
+      - AGENT_PORT=3004
+      - APP_ENV=production
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+    command: ["python", "agents/replit/app.py"]
+
+volumes:
+  redis-data:

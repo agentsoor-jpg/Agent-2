@@ -68,6 +68,21 @@ class RollbackManager:
                     except Exception:
                         pass
         
+        # Copy workspace files into snapshot directory
+        if os.path.exists(workspace_path):
+            for root, dirs, files in os.walk(workspace_path):
+                # Skip hidden directories and __pycache__
+                dirs[:] = [d for d in dirs if not d.startswith('.') and d != '__pycache__']
+                for file in files:
+                    src_file = os.path.join(root, file)
+                    rel_path = os.path.relpath(src_file, workspace_path)
+                    dst_file = os.path.join(snapshot_path, rel_path)
+                    try:
+                        os.makedirs(os.path.dirname(dst_file), exist_ok=True)
+                        shutil.copy2(src_file, dst_file)
+                    except (OSError, IOError):
+                        pass
+
         # Create snapshot metadata
         is_first = len(self._snapshots.get(workflow_id, [])) == 0
         snapshot = Snapshot(

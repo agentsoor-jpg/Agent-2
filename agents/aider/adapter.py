@@ -2,6 +2,7 @@
 Responsibilities: targeted file edits, code changes to existing files.
 NEVER use for creating new project structure or running commands.
 """
+import os
 import httpx
 import time
 from agents.base_agent import BaseAgent

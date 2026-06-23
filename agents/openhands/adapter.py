@@ -2,6 +2,7 @@
 Responsibilities: complex autonomous tasks, code review, full-codebase debugging.
 NEVER use for simple file edits or scaffolding.
 """
+import os
 import httpx
 import time
 from typing import Optional

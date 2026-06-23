@@ -2,6 +2,7 @@
 Responsibilities: scaffolding new projects, generating UI components from scratch.
 NEVER edit existing files — only creates new structure.
 """
+import os
 import httpx
 import time
 from agents.base_agent import BaseAgent
