@@ -1,19 +1,17 @@
 /**
  * API Configuration for AI Engineering OS
+ * Connects to the FastAPI/Flask orchestrator backend.
  */
 import { writable } from 'svelte/store';
 
 export const serverStatus = writable(false);
-export const internet = writable(true);
 export const messages = writable([]);
-export const projectFiles = writable(null);
-export const selectedProject = writable('');
-export const selectedModel = writable('');
-export const agentState = writable(null);
+export const agentStates = writable({});
 export const isSending = writable(false);
+export const workflowStatus = writable(null);
 export const projectList = writable([]);
-export const modelList = writable({});
 export const tokenUsage = writable(0);
+export const sseConnected = writable(false);
 
 const getApiBaseUrl = () => {
   if (typeof window !== 'undefined') {
@@ -40,81 +38,100 @@ async function apiRequest(url, options = {}) {
 }
 
 export async function checkServerStatus() {
-  try { await fetch(API_BASE_URL + '/health'); return true; } catch { return false; }
-}
-
-export async function createProject(projectName) {
-  const projectId = 'project-' + Date.now();
-  await apiRequest('/memory/projects', {
-    method: 'POST',
-    body: JSON.stringify({ project_id: projectId, name: projectName })
-  });
-  projectList.update(list => [...list, { id: projectId, name: projectName }]);
-  return projectId;
-}
-
-export async function deleteProject(projectName) {
-  projectList.update(list => list.filter(p => p.name !== projectName));
-}
-
-export async function fetchMessages() {
   try {
-    const state = await apiRequest('/agents/status');
-    agentState.set(state);
-    if (state.messages) messages.set(state.messages);
-  } catch (e) { console.log('No messages yet'); }
+    const resp = await fetch(API_BASE_URL + '/health');
+    return resp.ok;
+  } catch {
+    return false;
+  }
 }
 
-export async function fetchAgentState() {
+export async function fetchAgentStatus() {
   try {
-    const state = await apiRequest('/agents/status');
-    agentState.set(state);
-    return state;
-  } catch { return null; }
+    const data = await apiRequest('/agents/status');
+    agentStates.set(data.agents || data || {});
+    return data;
+  } catch {
+    return null;
+  }
 }
 
-export async function executeAgent(prompt, workflowType = 'software') {
+export async function dispatchWorkflow(prompt, workflowType = 'software') {
   isSending.set(true);
   try {
-    await apiRequest('/workflows/' + workflowType, {
+    const data = await apiRequest('/workflows/' + workflowType, {
       method: 'POST',
-      body: JSON.stringify({ prompt: prompt, base_model: 'claude-3-5-sonnet' })
+      body: JSON.stringify({ prompt, base_model: 'claude-sonnet-4-20250514' })
     });
-    await fetchAgentState();
+    workflowStatus.set({ id: data.id || data.workflow_id, status: 'started' });
+    return data;
   } finally {
     isSending.set(false);
   }
 }
 
-export async function fetchProjectFiles() {
+export async function fetchWorkflowStatus(workflowId) {
   try {
-    const files = await apiRequest('/files');
-    projectFiles.set(files.files || []);
-    return files.files || [];
-  } catch { return []; }
+    return await apiRequest('/workflows/' + workflowId + '/status');
+  } catch {
+    return null;
+  }
 }
 
-export async function checkInternetStatus() {
-  internet.set(navigator.onLine);
+let eventSource = null;
+
+export function connectSSE() {
+  if (eventSource) eventSource.close();
+  eventSource = new EventSource(API_BASE_URL + '/sse');
+  sseConnected.set(true);
+
+  eventSource.addEventListener('workflow:started', (e) => {
+    const data = JSON.parse(e.data);
+    messages.update(msgs => [...msgs, { type: 'system', text: 'Workflow started: ' + (data.goal || ''), timestamp: Date.now() }]);
+  });
+
+  eventSource.addEventListener('task:assigned', (e) => {
+    const data = JSON.parse(e.data);
+    messages.update(msgs => [...msgs, { type: 'task', text: `Task assigned to ${data.agent_id}: ${data.action}`, agent: data.agent_id, timestamp: Date.now() }]);
+  });
+
+  eventSource.addEventListener('task:completed', (e) => {
+    const data = JSON.parse(e.data);
+    messages.update(msgs => [...msgs, { type: 'success', text: `Task completed by ${data.agent_id}`, agent: data.agent_id, summary: data.summary, timestamp: Date.now() }]);
+  });
+
+  eventSource.addEventListener('task:failed', (e) => {
+    const data = JSON.parse(e.data);
+    messages.update(msgs => [...msgs, { type: 'error', text: `Task failed: ${data.error || 'Unknown error'}`, agent: data.agent_id, timestamp: Date.now() }]);
+  });
+
+  eventSource.addEventListener('workflow:completed', (e) => {
+    const data = JSON.parse(e.data);
+    messages.update(msgs => [...msgs, { type: 'system', text: 'Workflow completed', timestamp: Date.now() }]);
+    isSending.set(false);
+  });
+
+  eventSource.onerror = () => {
+    sseConnected.set(false);
+  };
 }
 
-export async function fetchSettings() {
-  try { return await apiRequest('/env'); } catch { return {}; }
-}
-
-export async function updateSettings(settings) {
-  await apiRequest('/env', { method: 'POST', body: JSON.stringify(settings) });
+export function disconnectSSE() {
+  if (eventSource) {
+    eventSource.close();
+    eventSource = null;
+  }
+  sseConnected.set(false);
 }
 
 export async function fetchInitialData() {
   try {
-    const [status, projects] = await Promise.all([
+    const [status, agents] = await Promise.all([
       checkServerStatus(),
-      apiRequest('/memory/projects')
+      fetchAgentStatus().catch(() => null),
     ]);
     serverStatus.set(status);
-    projectList.set(projects.projects || []);
-    modelList.set({ 'claude-3-5-sonnet': 'Claude 3.5 Sonnet', 'gpt-4': 'GPT-4' });
+    if (status) connectSSE();
     return status;
   } catch {
     serverStatus.set(false);

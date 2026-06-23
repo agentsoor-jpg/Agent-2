@@ -68,3 +68,4 @@ package-lock.json
 update_files.patch.save*
 *.save
 *.save.*
+.env.repo

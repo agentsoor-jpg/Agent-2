@@ -1,8 +1,119 @@
-"""Simple dependency resolver for planning tasks."""
-from typing import List
+"""Dependency resolver — topological sort with cycle detection for task ordering.
+
+Given a set of tasks with dependencies, produces a safe execution order.
+Detects cycles and groups independent tasks for parallel execution.
+"""
+
+from collections import defaultdict, deque
+from typing import Any
 
 
-def resolve_dependencies(tasks: List[dict]) -> List[dict]:
-    # Very simple resolver: return tasks in given order.
-    # Placeholder: implement topological sort if tasks include dependencies
-    return tasks
+class DependencyError(Exception):
+    """Raised when dependencies cannot be resolved (e.g., cycles)."""
+    pass
+
+
+def resolve_dependencies(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Resolve task execution order via topological sort.
+
+    Each task dict must have:
+        - id: unique task identifier
+        - dependencies: list of task IDs this task depends on
+
+    Returns:
+        {
+            "order": [task_id, ...],          # flat execution order
+            "levels": [[task_id, ...], ...],   # grouped by parallel level
+            "has_cycle": bool,
+            "cycle": [task_id, ...] | None,
+        }
+    """
+    if not tasks:
+        return {"order": [], "levels": [], "has_cycle": False, "cycle": None}
+
+    # Build adjacency list and in-degree map
+    task_ids = {t["id"] for t in tasks}
+    graph: dict[str, list[str]] = defaultdict(list)
+    in_degree: dict[str, int] = {t["id"]: 0 for t in tasks}
+    task_map: dict[str, dict] = {t["id"]: t for t in tasks}
+
+    for task in tasks:
+        deps = task.get("dependencies", [])
+        for dep in deps:
+            if dep not in task_ids:
+                # Unknown dependency — treat as external (skip)
+                continue
+            graph[dep].append(task["id"])
+            in_degree[task["id"]] += 1
+
+    # Kahn's algorithm for topological sort
+    queue = deque([tid for tid, deg in in_degree.items() if deg == 0])
+    order: list[str] = []
+    levels: list[list[str]] = []
+
+    while queue:
+        # All tasks in the current queue have no unresolved dependencies
+        # — they can run in parallel
+        current_level = list(queue)
+        levels.append(current_level)
+        next_queue: deque[str] = deque()
+
+        for tid in current_level:
+            order.append(tid)
+            in_degree[tid] = -1  # mark as processed
+            for dependent in graph[tid]:
+                in_degree[dependent] -= 1
+                if in_degree[dependent] == 0:
+                    next_queue.append(dependent)
+
+        queue = next_queue
+
+    # Check for cycles
+    if len(order) < len(tasks):
+        cycle_nodes = [tid for tid, deg in in_degree.items() if deg > 0]
+        return {
+            "order": order,
+            "levels": levels,
+            "has_cycle": True,
+            "cycle": cycle_nodes,
+        }
+
+    return {
+        "order": order,
+        "levels": levels,
+        "has_cycle": False,
+        "cycle": None,
+    }
+
+
+def check_completeness(tasks: list[dict[str, Any]]) -> dict[str, Any]:
+    """Check if all tasks have required fields and dependencies are valid."""
+    errors: list[str] = []
+    task_ids = {t.get("id") for t in tasks}
+
+    for task in tasks:
+        if not task.get("id"):
+            errors.append("Task missing 'id' field")
+            continue
+        if not task.get("agent_id") and not task.get("agent"):
+            errors.append(f"Task '{task['id']}' missing 'agent_id'")
+        if not task.get("action"):
+            errors.append(f"Task '{task['id']}' missing 'action'")
+
+        for dep in task.get("dependencies", []):
+            if dep not in task_ids:
+                errors.append(f"Task '{task['id']}' depends on unknown task '{dep}'")
+
+    return {
+        "complete": len(errors) == 0,
+        "errors": errors,
+        "task_count": len(tasks),
+    }
+
+
+def get_parallel_groups(tasks: list[dict[str, Any]]) -> list[list[str]]:
+    """Return task IDs grouped by parallel execution level."""
+    result = resolve_dependencies(tasks)
+    if result["has_cycle"]:
+        raise DependencyError(f"Dependency cycle detected: {result['cycle']}")
+    return result["levels"]

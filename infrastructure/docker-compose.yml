@@ -1,0 +1,126 @@
+version: "3.8"
+
+services:
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: aios
+      POSTGRES_PASSWORD: aios_dev
+      POSTGRES_DB: aios
+    ports:
+      - "5432:5432"
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U aios"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+  orchestrator:
+    build:
+      context: ..
+      dockerfile: Dockerfile.orchestrator
+    ports:
+      - "8000:8000"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=postgresql://aios:aios_dev@postgres:5432/aios
+      - OPENHANDS_URL=http://agent-openhands:3001
+      - AIDER_URL=http://agent-aider:3002
+      - BOLT_URL=http://agent-bolt:3003
+      - REPLIT_URL=http://agent-replit:3004
+      - AGENT_TOKEN=${AGENT_TOKEN:-}
+      - APP_ENV=production
+    depends_on:
+      redis:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  watchdog:
+    build:
+      context: ..
+      dockerfile: Dockerfile.watchdog
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - OPENHANDS_URL=http://agent-openhands:3001
+      - AIDER_URL=http://agent-aider:3002
+      - BOLT_URL=http://agent-bolt:3003
+      - REPLIT_URL=http://agent-replit:3004
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-openhands:
+    build:
+      context: ../agents/openhands
+    ports:
+      - "3001:3001"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_PORT=3001
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-aider:
+    build:
+      context: ../agents/aider
+    ports:
+      - "3002:3002"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_PORT=3002
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-bolt:
+    build:
+      context: ../agents/bolt
+    ports:
+      - "3003:3003"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_PORT=3003
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  agent-replit:
+    build:
+      context: ../agents/replit
+    ports:
+      - "3004:3004"
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - AGENT_PORT=3004
+    depends_on:
+      redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  redis-data:
+  pg-data:

@@ -1,1 +1,1 @@
-"""Sandbox"""
+"""Sandbox — Docker container management."""
