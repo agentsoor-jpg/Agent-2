@@ -1,0 +1,14 @@
+# constraints.txt - initial pins to resolve opentelemetry conflicts
+# Pin semantic conventions & instrumentation to the 0.60b1 branch because lmnr depends on it.
+opentelemetry-semantic-conventions==0.60b1
+opentelemetry-instrumentation==0.60b1
+
+# Pin core opentelemetry packages to a compatible recent release
+opentelemetry-api==1.31.0
+opentelemetry-sdk==1.31.0
+opentelemetry-exporter-otlp==1.31.0
+
+# Add other pins here if pip reports further conflicts (e.g. opentelemetry-instrumentation-*)
+# Example (uncomment if pip requests):
+# opentelemetry-instrumentation-requests==0.60b1
+# opentelemetry-instrumentation-urllib==0.60b1
